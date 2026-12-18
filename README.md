@@ -15,227 +15,464 @@
 
 # Introduction
 
-**Radiance** is a Windows x64 VST3 plugin by Dead Channel Audio. Version 0.1.27 features ten independently switchable enhancement engines: EXCITE, BASS, AIR, WARMTH, PRESENCE, SPECTRAL, TRANSIENT, STEREO, PHASE and MAXIMIZE, alongside the shared Template foundation.
+**Radiance** is a Windows x64 VST3 enhancement plugin by Dead Channel Audio. Version 0.1.27 includes ten independently switchable engines that provide harmonic excitation, bass and air enhancement, tonal shaping, transient control, stereo and phase processing, and loudness maximisation.
+
+Use individual engines for subtle correction or combine them for more creative sound shaping. Three sequencers and an independent Gate provide rhythmic modulation and processing.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
 
 ## Requirements
 
-- Windows x64 and a 64-bit VST3 host.
-- Visual Studio Community 2026 with the C++ desktop workload.
-- `_Projects\_Tools\cmake\_4.5.1` and `_Projects\_Tools\JUCE\_9.0.4`.
+- Windows x64.
+- A 64-bit VST3 host, such as PHI.
+- A writable folder alongside the VST3 for portable presets, sequences and settings.
 
 ## Usage
 
-Dropdown choices are presented alphabetically, including engine modes and sequencer waveforms; saved mode and waveform indices remain unchanged.
+### Getting started
 
-The ten engine buttons occupy two columns on the left. Click a button to select its control page; click its separate LED to save an independent engine enable state. EXCITE provides five harmonic generation modes, AMOUNT (0–100%), FOCUS (800 Hz–10 kHz), DRIVE, ORDER, TONE and DYN. Its spectrum compares the input with the actual EXCITE contribution. Power, continuous controls and mode changes are smoothed. BASS provides seven algorithms with AMOUNT (0–100%), FREQ (30–240 Hz), SHAPE, LO CUT, DYN, RESP and mode-specific HARM, SUB or BODY controls. Its left-hand spectrum focuses on the bass band. AIR provides five modes with AMOUNT (0–100%), FREQ (2–16 kHz), SHAPE, TONE, DYN, RESP and mode-specific HARM or GUARD. Its left-hand spectrum focuses on upper frequencies. WARMTH provides five modes with AMOUNT (0–100%), FREQ (150–2400 Hz), DRIVE, SHAPE, TONE, DYN and context-specific COMP, BIAS or BODY. Its left-hand spectrum measures the low-mid input and the added harmonic content. PRESENCE provides five modes with AMOUNT (0–100%), FREQ (800 Hz–6 kHz), SHAPE, TONE, DYN, RESP and mode-specific ATTACK, MASK, GUARD or HARM. Its left-hand spectrum measures the original input and the added upper-mid content. SPECTRAL provides five adaptive six-band modes with AMOUNT (0–100%), RESP (10–250 ms), RANGE, TILT, FOCUS, WIDTH and mode-specific LIFT, CUT or ATTACK controls. Its left-hand INPUT/OUTPUT spectrum shows the actual tonal changes. TRANSIENT provides five modes with independent bipolar ATTACK and SUSTAIN (−100% to 100%), SENS, AT TIME, SU TIME, SOFT and contextual FREQ, DECAY or BODY controls. Its rolling envelope compares actual input and output peaks. STEREO provides six modes with bipolar WIDTH (−100% to 100%), LO CUT, GUARD, RESP, FREQ, and contextual Q, SPREAD, DIFF or TARGET. Its vectorscope and correlation meters compare measured input and output. PHASE provides five modes, AMOUNT (0–100%), FREQ (40 Hz–6 kHz), Q, STAGES, COLOUR, OFFSET and SPREAD, with relevant controls displayed per mode. MAXIMIZE provides five modes with AMOUNT (0–100%), CEILING (-18 to 0 dBFS), REL, HOLD and contextual KNEE, DENS, RESP, ADAPT or CLIP. Its live display compares measured input/output peaks and gain reduction. MIX and OUT remain in the original Template right panel. With the Gate set to OFF, all engines off and OUT at 0 dB, sound passes through unchanged. If the Gate is enabled, it processes audio independently of the engines. The three sequencers, preset browser, MIDI Learn, theme editor and zoom are inherited from Template v0.1.80. EXCITE AMOUNT, FOCUS, DRIVE, ORDER, TONE and DYN, BASS AMOUNT, FREQ, SHAPE, LO CUT, DYN, RESP, HARM, SUB and BODY, AIR AMOUNT, FREQ, SHAPE, TONE, DYN, RESP, HARM and GUARD, WARMTH AMOUNT, FREQ, DRIVE, SHAPE, TONE, DYN, COMP, BIAS and BODY, PRESENCE AMOUNT, FREQ, SHAPE, TONE, DYN, RESP, ATTACK, MASK, GUARD and HARM, SPECTRAL AMOUNT, RESP, RANGE, TILT, FOCUS, WIDTH, LIFT, CUT and ATTACK, TRANSIENT ATTACK, SUSTAIN, SENS, AT TIME, SU TIME, SOFT, FREQ, DECAY and BODY, STEREO WIDTH, FREQ, LO CUT, GUARD, RESP, Q, DIFF, SPREAD and TARGET, PHASE AMOUNT, FREQ, Q, STAGES, COLOUR, OFFSET and SPREAD, and MAXIMIZE AMOUNT, CEILING, REL, HOLD, KNEE, DENS, RESP, ADAPT and CLIP can be assigned as sequencer targets.
+1. Insert Radiance on a track or bus.
+2. Click an engine button to open its control page. Click its separate LED to enable or disable processing.
+3. Select a MODE and gradually increase AMOUNT (or the bipolar controls on TRANSIENT and STEREO).
+4. Combine engines as needed. Use global MIX to blend the result and OUT to compensate for level changes.
 
-### Display colours
+All ten engines can run simultaneously in a fixed order. Selecting a control page does not change which engines are active. Only controls relevant to the selected mode are displayed.
 
-The Theme Editor (gear button) includes dedicated display colours at the end of the component list. These do not change knob, panel or sequencer colours.
+### Signal flow
 
-- **Display background, outline, grid, text / scales:** shared by all ten engine displays.
-- **Display input:** input spectrum, envelope, vectorscope and input correlation/level traces and matching legends.
-- **Display added signal:** the added-signal spectra in EXCITE, BASS, AIR, WARMTH and PRESENCE.
-- **Display output:** measured output in SPECTRAL, TRANSIENT, STEREO and MAXIMIZE, including the corresponding correlation meters and legends.
-- **Display phase magnitude, phase angle, generated side:** the dedicated PHASE response curves and associated phase-wrap markers.
-- **Display gain reduction:** the MAXIMIZE gain-reduction trace, caption and numerical readout.
+```mermaid
+flowchart TD
+    IN[Audio input] --> A["EXCITE → BASS → AIR → WARMTH → PRESENCE"]
+    A --> B["SPECTRAL → TRANSIENT → STEREO → PHASE → MAXIMIZE"]
+    B --> G[Independent Gate] --> MIX[Global MIX] --> O[OUT] --> OUTPUT[Audio output]
+    IN -. Dry signal .-> MIX
+```
 
-The new colours can be edited using the existing picker or hex input; reset, copy/paste, Save, Save As, Load and Save Default operate on them just like other palette entries. The default colours retain the existing teal and gold trace scheme. Named themes saved in older versions without these attributes use the new factory display colours; save the theme to include all eleven display attributes. The separate **Main effect LEDs** entry sets the enabled colour (including glow and ring) of all ten engine-button power LEDs; other radio, sequencer and bypass LEDs remain independent. The default is the original amber. Theme edits are visual only; audio, sound presets and sequencer targets are unchanged.
+With all engines and the Gate off, and OUT at 0 dB, audio passes through unchanged. Mode changes, enable transitions and continuous controls are smoothed. High settings can produce peaks above 0 dBFS; compensate with OUT where necessary.
 
-### Excite modes
+### Engine guide
 
-- Adaptive: dynamically changes the harmonic balance, with stronger even-rich enhancement in the body of sounds and restrained odd-rich attack emphasis.
-- Balanced: the original even/odd harmonic combination.
-- Even: the original DC-corrected rectifier-based even harmonics.
-- Odd: the original peak-normalised odd-harmonic generator.
-- Silk: smoother squared-rectifier excitation, dominated by the second harmonic with an additional controlled odd component.
+| Engine | Use it for | Display |
+| --- | --- | --- |
+| [EXCITE](#excite) | Harmonic detail and colour | Input / added spectrum |
+| [BASS](#bass) | Low-end weight, impact and audibility | Input / added bass spectrum |
+| [AIR](#air) | Openness and high-frequency detail | Input / added spectrum |
+| [WARMTH](#warmth) | Analogue-inspired body and saturation | Input / added spectrum |
+| [PRESENCE](#presence) | Definition, articulation and clarity | Input / added spectrum |
+| [SPECTRAL](#spectral) | Adaptive tonal balance and contrast | Input / output spectrum |
+| [TRANSIENT](#transient) | Attack, sustain and tail shaping | Input / output peak envelope |
+| [STEREO](#stereo) | Width, focus and spatial spread | Vectorscope and correlation |
+| [PHASE](#phase) | Phase rotation, contour and alignment | Analytical magnitude / phase |
+| [MAXIMIZE](#maximize) | Loudness, limiting and clipping | Peaks and gain reduction |
 
-Enable EXCITE with its LED and raise AMOUNT to blend in the added signal. FOCUS sets its processing region; DRIVE (0–100%, default 50%) changes excitation strength and curve. ORDER (0–100%) emphasises higher-order harmonic content, with a dedicated fifth-order component in the odd generator. TONE (−100% to 100%) softens or brightens only the generated content. DYN (−100% to 100%) shifts excitation toward body/decays (negative) or attack (positive). At DRIVE 50%, ORDER 0%, TONE 0% and DYN 0%, the three original modes retain their previous processing.
+### EXCITE
 
-The left spectrum shows INPUT (teal) and ADDED (amber), measured immediately at EXCITE, independently of the subsequent engines, global MIX and OUT. The ADDED trace shows the entire generated component, including any spectral content overlapping the source. Stereo channel FFT powers are averaged, so out-of-phase material is not cancelled. The graph uses a Hann-windowed 1024-point FFT; capture pauses while the graph is hidden and all FFT work is on the editor thread. It displays IDLE when audio stops; it is not an EQ curve. At maximum settings the effect can be intentionally strong and exceed 0 dBFS; reduce AMOUNT, DRIVE or OUT as needed. Nonlinear generation is not oversampled.
+Adds harmonics to improve definition and brightness. Level-adaptive generation keeps the effect audible on quieter material.
 
-### Bass modes
+| Mode | Description |
+| --- | --- |
+| Adaptive | Automatically balances even-rich body and restrained odd-rich attacks. |
+| Balanced | Combines the original even and odd generators. |
+| Even | DC-corrected rectifier-based even harmonics. |
+| Odd | Peak-normalised odd harmonics. |
+| Silk | Smooth, predominantly second-harmonic colour with controlled odd harmonics. |
 
-- Bass Punch: emphasises low-frequency attacks using fast and slow envelopes.
-- Dynamic Bass: adds more bass at lower signal levels.
-- Harmonics: generates upper harmonics of the isolated bass to improve perceived bass audibility.
-- Resonant: reinforces a band around FREQ.
-- Subharmonic: generates a lower octave from consistent bass zero crossings; best suited to single notes.
-- Tight Bass: reinforces the upper bass and its attacks while reducing deep rumble, with optional greater low-end body.
-- Virtual Bass: creates smooth second- and third-harmonic cues for small speakers and rolls off the deepest portion of the added content.
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; blends the generated signal into the original. |
+| FOCUS | 800 Hz–10 kHz; selects the processing region. |
+| DRIVE | 0–100%; excitation strength and curve (50% neutral). |
+| ORDER | 0–100%; emphasises higher harmonics, including fifth-order content in Odd. |
+| TONE | −100% to 100%; darkens or brightens only the added signal. |
+| DYN | −100% to 100%; favours body/decays when negative or attacks when positive. |
 
-Enable BASS with its LED, choose a mode and gradually raise AMOUNT. Set FREQ to the intended bass region. SHAPE (−100% to 100%) broadens or focuses the filter; LO CUT (OFF–120 Hz) removes unwanted deep frequencies from the added component without cutting the dry input. DYN (−100% to 100%) favours body/decays or attacks; RESP (10–250 ms, default 90 ms) sets the slow detector speed. HARM (−100% to 100%, Harmonics and Virtual Bass) blends even and odd harmonics. SUB (0–100%, Subharmonic) balances the source low-band contribution against the tracked octave-down signal; 50% retains the original balance. BODY (0–100%, Resonant and Tight Bass) introduces more low-end weight. At neutral SHAPE, LO CUT OFF, DYN 0%, RESP 90 ms, HARM 0%, SUB 50% and BODY 0%, the original five modes retain their previous DSP.
+**Try:** Silk for smooth brightness, or Odd with higher ORDER for a stronger edge. The nonlinear processing is not oversampled.
 
-The BASS spectrum displays INPUT and ADDED between 10 Hz and 2 kHz, immediately before and after BASS (including prior EXCITE in its input if enabled). Added content can also represent removal, as in Tight Bass; the spectrum displays magnitude, not sign. A longer Hann FFT uses 8192, 16384 or 32768 samples according to rate, resolving about 6 Hz at 44.1–192 kHz. Captures are only taken while the graph is visible; FFT processing runs on the editor thread. Overlapping analysis windows retain this deep-bass frequency resolution while updating up to 30 times per second after the initial window fills. The peak decay is time-based (approximately 120 dB/s), so it no longer depends on the FFT update interval.
+*Original-mode settings:* DRIVE 50%; ORDER, TONE and DYN 0%.
 
- All implemented engines can run at once, in the order EXCITE, BASS, AIR, WARMTH, PRESENCE, SPECTRAL, TRANSIENT, STEREO, PHASE, MAXIMIZE. Changes in mode and amount are smoothed. AMOUNT is designed to cover subtle results at low settings and pronounced effects at high settings. EXCITE and BASS Harmonics use level-adaptive harmonic generation to remain audible on quieter material. Bass Punch also adds a modest sustained bass lift, and Subharmonic reinforces low frequencies while attempting to follow the lower octave. At high AMOUNT values, use OUT to compensate for increased signal peaks if needed.
+### BASS
 
-### Air modes
+Enhances bass weight, attack or perceived low-frequency detail. FREQ determines the region of interest.
 
-- Dynamic Brilliance: adaptive high-frequency lift that responds to the energy already present in the air band.
-- Focused Air: a frequency-centred peak that enhances a selected upper band instead of lifting everything above it.
-- Harmonic Air: creates additional upper harmonics from the source and reinforces high-frequency detail.
-- Sibilance Guard: adds openness while an independent sibilance-band detector restrains excessive added brightness.
-- Spectral Lift: applies a direct broad high-frequency lift without harmonic generation.
+| Mode | Description |
+| --- | --- |
+| Bass Punch | Reinforces bass attacks with a modest sustained lift. |
+| Dynamic Bass | Adds more bass at lower signal levels. |
+| Harmonics | Generates upper bass harmonics for better audibility. |
+| Resonant | Reinforces a band around FREQ. |
+| Subharmonic | Tracks a lower octave from bass zero crossings; best on single notes. |
+| Tight Bass | Strengthens upper bass and attacks while reducing deep rumble. |
+| Virtual Bass | Generates smooth second/third harmonics for smaller speakers, with less deep added bass. |
 
-Enable AIR with its LED, select a mode, and adjust AMOUNT and FREQ. Lower FREQ values reach further into the upper midrange; higher values concentrate on the top end. SHAPE (−100% to 100%) varies transition damping or the focused peak width. TONE (−100% to 100%) softens or brightens the added content; DYN (−100% to 100%) favours body/decays or attacks. RESP (10–250 ms, default 65 ms) sets the slow detector and guard recovery time. HARM (0–100%, Harmonic Air) balances direct shelf lift and generated harmonics, with 50% retaining the original balance. GUARD (0–100%, Dynamic Brilliance and Sibilance Guard) increases protection from excessive added sibilance; Sibilance Guard has inherent protection even at GUARD 0%. It restrains AIR's contribution rather than de-essing the unprocessed signal.
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; enhancement depth. |
+| FREQ | 30–240 Hz; selects the bass region. |
+| SHAPE | −100% to 100%; broadens or focuses the filter. |
+| LO CUT | OFF–120 Hz; removes deep frequencies from the added component only. |
+| DYN | −100% to 100%; body/decay emphasis or attack emphasis. |
+| RESP | 10–250 ms; slow detector speed (default 90 ms). |
+| HARM | Harmonics / Virtual Bass: −100% to 100%; even/odd balance. |
+| SUB | Subharmonic: 0–100%; source bass versus octave-down signal (50% original balance). |
+| BODY | Resonant / Tight Bass: 0–100%; adds low-end weight. |
 
-At SHAPE/TONE/DYN/GUARD 0%, RESP 65 ms and HARM 50%, the original three modes retain their previous processing. All five modes have a neutral AMOUNT of 0% and use smoothed continuous controls and mode transitions. The left INPUT/ADDED spectrum covers 500 Hz–20 kHz (limited by sample rate), using the existing 1024-point Hann FFT on the editor thread. It measures AIR's contribution immediately before and after the engine, including earlier effects in its input when active. Capture pauses when the display is hidden. Strong settings may raise output peaks; adjust OUT when necessary.
+**Try:** Bass Punch on kicks, Tight Bass on muddy loops or Virtual Bass on material intended for small speakers. The added spectrum can include removed content; it shows magnitude, not sign.
 
-### Warmth modes
+*Original-mode settings:* SHAPE, DYN, HARM and BODY 0%; LO CUT OFF; RESP 90 ms; SUB 50%.
 
-- **Bloom:** programme-adaptive low-mid lift, emphasising body and decays while restraining attacks, with smooth mixed harmonic colour.
-- **Console:** smooth symmetric compression with adjustable even/odd harmonic balance, without Tape's upper-band softening.
-- **Tape:** low-band soft compression and odd harmonic colour, with gentle high-frequency softening.
-- **Transformer:** broad resonant low-mid body and third-harmonic enrichment.
-- **Tube:** asymmetric even-harmonic generation with added low-mid body.
+### AIR
 
-Enable WARMTH independently with its LED. AMOUNT determines effect depth (0% is neutral), and FREQ sets the processing region (150–2400 Hz; default 700 Hz). Lower values concentrate the colour on the bass and lower mids; higher values extend it into the midrange. The five modes are analogue-inspired rather than exact equipment models.
+Adds openness and high-frequency detail without necessarily boosting the whole upper spectrum.
 
-- **DRIVE:** adjusts the harmonic and saturation curve intensity (50% neutral).
-- **SHAPE:** broadens (negative) or focuses (positive) the filter around FREQ.
-- **TONE:** darkens or brightens the added signal and adjusts Tape's high-frequency softening.
-- **DYN:** negative values favour body and decays; positive values favour attacks.
-- **COMP:** adjusts added-signal compression in Tape and Bloom (50% neutral).
-- **BIAS:** adjusts the even/odd balance in Console and Tube (0% neutral; positive favours even harmonics).
-- **BODY:** balances deep weight and focused resonance in Transformer (50% neutral).
+| Mode | Description |
+| --- | --- |
+| Dynamic Brilliance | Adaptive lift based on existing high-frequency energy. |
+| Focused Air | A peak centred on the selected upper band. |
+| Harmonic Air | Generates upper harmonics and reinforces high-frequency detail. |
+| Sibilance Guard | Adds openness while restraining added sibilance. |
+| Spectral Lift | Broad high-frequency lift without harmonic generation. |
 
-The original Tape, Transformer and Tube processing remains unchanged when DRIVE, COMP and BODY are at 50% and SHAPE, TONE, DYN and BIAS are at 0%. Only the mode-relevant extra control is displayed. All continuous controls and mode transitions are smoothed; all seven new knobs support sequencer modulation, host automation and MIDI Learn. The visible-only INPUT/ADDED spectrum uses a sample-rate-adaptive 4096–16384-point Hann FFT on the editor thread, covering 30 Hz–10 kHz. It measures WARMTH's actual contribution immediately before and after processing, including any attenuation from Tape, rather than the final plugin mix. Overlapping windows keep the display responsive. At maximum AMOUNT the effect is deliberately pronounced, so use OUT to compensate for peaks as necessary.
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; depth (0% neutral). |
+| FREQ | 2–16 kHz; lower settings reach into the upper mids. |
+| SHAPE | −100% to 100%; transition damping or focused peak width. |
+| TONE | −100% to 100%; added-signal brightness. |
+| DYN | −100% to 100%; body/decays or attacks. |
+| RESP | 10–250 ms; detector and guard recovery (default 65 ms). |
+| HARM | Harmonic Air: 0–100%; shelf lift versus generated harmonics. |
+| GUARD | Dynamic Brilliance / Sibilance Guard: 0–100%; restrains added sibilance. |
 
-### Presence modes
+**Try:** Sibilance Guard on bright vocals. It has inherent protection even at GUARD 0%, but restrains AIR's contribution rather than de-essing the original signal.
 
-- **Articulation:** reinforces upper-mid attacks such as consonants, plucks and drum detail, with additional sustained presence.
-- **Clarity:** adapts upper-mid lift and lower-mid masking reduction to the relative energy in the two frequency bands.
-- **Edge:** combines direct presence with filtered second harmonics generated from a band about an octave below FREQ.
-- **Focus:** narrower upper-mid lift with an adaptive guard when the focused region is already prominent.
-- **Forward:** directly boosts a broad, centred presence band without harmonic generation or automatic dynamics at neutral DYN.
+*Original-mode settings:* SHAPE, TONE, DYN and GUARD 0%; RESP 65 ms; HARM 50%.
 
-Enable PRESENCE independently with its LED. Set FREQ (800–6000 Hz; default 2500 Hz) to the region of the voice or instrument that needs definition. AMOUNT controls the depth and is neutral at 0%. In Clarity, the masking band follows FREQ at approximately 23% of the selected centre.
+### WARMTH
 
-- **SHAPE:** broadens (negative) or focuses (positive) the presence filter.
-- **TONE:** softens or brightens the added component.
-- **DYN:** negative favours body and decay; positive favours attacks.
-- **RESP:** 10–250 ms, default 45 ms; changes detector response (also affects Forward and Edge when DYN is nonzero).
-- **ATTACK:** Articulation only; adjusts transient enhancement.
-- **MASK:** Clarity only; scales the low-mid masking reduction, with 0% retaining the adaptive boost without subtraction.
-- **GUARD:** Focus only; restrains the *added* contribution when the centred band is already prominent.
-- **HARM:** Edge only; balances direct lift against the generated second-harmonic component.
+Adds low-mid body and analogue-inspired harmonic colour. These modes are not models of specific hardware.
 
-The original three modes match their previous response when SHAPE/TONE/DYN are 0%, RESP is 45 ms, and ATTACK/MASK are 50%. All continuous controls and mode weights are smoothed, and all eight new controls support sequencer modulation, MIDI Learn and host automation. The 100 Hz–16 kHz INPUT/ADDED spectrum uses overlapping sample-rate-adaptive 2048–8192-point windows and runs its FFT only in the visible editor. It shows the actual PRESENCE contribution, before later engines and master MIX/OUT. At high AMOUNT the effect is intentionally strong; use OUT to accommodate peaks when necessary.
+| Mode | Description |
+| --- | --- |
+| Bloom | Adaptive body and decay enhancement with smooth mixed harmonics. |
+| Console | Symmetric compression with adjustable harmonic balance. |
+| Tape | Soft low-band compression, odd harmonics and gentle top-end softening. |
+| Transformer | Broad resonant body and third-harmonic enrichment. |
+| Tube | Asymmetric even-harmonic generation and low-mid body. |
 
-### Spectral modes
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; depth (0% neutral). |
+| FREQ | 150–2400 Hz; processing region (default 700 Hz). |
+| DRIVE | Saturation intensity (50% neutral). |
+| SHAPE | Broadens (negative) or focuses (positive) the filter. |
+| TONE | Added-signal brightness; also adjusts Tape's high-frequency softening. |
+| DYN | Body and decays (negative) or attacks (positive). |
+| COMP | Tape / Bloom: added-signal compression (50% neutral). |
+| BIAS | Console / Tube: even/odd balance (0% neutral; positive favours even). |
+| BODY | Transformer: deep weight versus focused resonance (50% neutral). |
 
-- **Balance:** reduces dominant bands and lifts weaker bands towards a more even spectral balance.
-- **Contrast:** enhances dominant bands and reduces weaker bands, exaggerating the existing tonal character.
-- **Detail:** follows the dynamics of each band separately, reinforcing evolving spectral content and attacks with additional sustained upper-band definition.
-- **Reveal:** upward-only adaptive enhancement of relatively quiet but active bands, with an activity factor that reduces enhancement of near-empty bands.
-- **Smooth:** downward-only dynamic restraint of dominant bands and excessive per-band attacks, without automatically lifting the remaining bands.
+**Try:** Tube for body, Tape for softer high frequencies, or Bloom for smoother sustained sounds. The added spectrum includes any attenuation caused by Tape.
 
-Enable SPECTRAL with its LED. AMOUNT controls the depth; RESP (10–250 ms, default 70 ms) controls how quickly its main spectral detector adapts. Short times follow quick tonal changes; longer settings adapt more gradually. The six broad bands are split at approximately 120 Hz, 360 Hz, 1.08 kHz, 3.24 kHz and 9.72 kHz, limited to safe frequencies at lower sample rates. The gains are linked between stereo channels while the filter states are independent, so neither channel receives the other's audio.
+*Original-mode settings:* DRIVE, COMP and BODY 50%; SHAPE, TONE, DYN and BIAS 0%.
 
-- **RANGE:** limits the maximum individual band correction (100% retains the original range; 0% suppresses the correction). Unlike AMOUNT, this limits the per-band targets rather than scaling the wet contribution.
-- **TILT:** negative favours lower-band gain; positive favours upper-band gain.
-- **FOCUS:** sets the centre of the selected frequency region (60–14580 Hz). Narrow WIDTH below 100% to hear its effect.
-- **WIDTH:** narrows the processing around FOCUS without moving the crossovers; 100% includes all six bands.
-- **LIFT:** Balance/Reveal only; adjusts upward gain.
-- **CUT:** Contrast/Smooth only; adjusts downward gain.
-- **ATTACK:** Detail only; adjusts per-band transient enhancement.
+### PRESENCE
 
-The original modes are unchanged at TILT 0%, WIDTH/RANGE 100% and contextual controls 50%. With WIDTH 100%, FOCUS has no effect. All seven new controls support sequencing, host automation and MIDI Learn. The 20 Hz–20 kHz INPUT/OUTPUT spectrum uses overlapping sample-rate-adaptive 8192–32768-point windows, limited to the usable sample-rate range, with FFTs only in the visible editor. Its output trace is immediately after SPECTRAL, before later engines and master MIX/OUT. Unlike the other harmonic spectra, this comparison directly shows both boosted and attenuated spectral regions. Balance and Contrast can make substantial tonal changes at maximum amount; Detail can produce strong transients. Use OUT to compensate for peaks when necessary.
+Improves upper-mid definition without having to brighten the entire signal.
 
-### Transient modes
+| Mode | Description |
+| --- | --- |
+| Articulation | Reinforces consonants, plucks and drum attacks with sustained presence. |
+| Clarity | Adapts upper-mid lift and lower-mid masking reduction to the signal. |
+| Edge | Direct lift plus filtered second harmonics from about an octave below FREQ. |
+| Focus | Narrow lift with adaptive restraint when the selected band is already prominent. |
+| Forward | Broad, centred lift without harmonics or automatic dynamics at neutral DYN. |
 
-- Body: favours the held part of a note or hit rather than its falling tail, for more weight or tighter sustained sounds.
-- Classic: broadband transient shaping for drums, instruments and general-purpose attack and sustain control.
-- Punch: a longer, low-mid-weighted onset detector adds or reduces impact, particularly on kicks, bass and percussion.
-- Snap: emphasises high-mid onsets for crisp percussion and articulation, while applying stereo-linked broadband gain shaping.
-- Tail: a slower peak-history detector favours decaying sound over sustained body, allowing longer or shorter tails.
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; depth (0% neutral). |
+| FREQ | 800 Hz–6 kHz; centre frequency (default 2.5 kHz). |
+| SHAPE | Broadens (negative) or focuses (positive) the filter. |
+| TONE | Softens or brightens added content. |
+| DYN | Body and decay (negative) or attacks (positive). |
+| RESP | 10–250 ms; detector response (default 45 ms). Also affects Forward and Edge with nonzero DYN. |
+| ATTACK | Articulation: transient enhancement. |
+| MASK | Clarity: low-mid masking reduction; 0% keeps the adaptive lift without subtraction. The masking band follows FREQ at about 23% of its centre. |
+| GUARD | Focus: restrains added lift when the centred band is already prominent. |
+| HARM | Edge: direct lift versus second-harmonic enrichment. |
 
-Enable TRANSIENT independently with its LED. ATTACK and SUSTAIN each range from -100% to 100%, with neutral 0% at the centre. Raise ATTACK for sharper onsets, or reduce it for softer hits; raise SUSTAIN for more body/decay, or reduce it to tighten the sound. Try positive ATTACK with negative SUSTAIN for punch and separation, or negative ATTACK with positive SUSTAIN for a softer, fuller sound. Both controls are independently modulatable. Detectors are stereo-linked, preserving left/right balance without crossfeeding audio. No lookahead is used, so the initial response follows the incoming signal rather than anticipating it. Held peak detection and a two-stage, rounded gain envelope reduce waveform-cycle ripple and harsh attack modulation. A slow programme-level headroom reserve replaces the earlier sample-dependent boost knee. It scales the entire shaped signal when high positive gains are requested, preserving attack/sustain contrast rather than compressing the waveform near peaks. Loud signals can therefore be quieter than with the old knee, particularly with both controls fully positive; quieter signals recover their full boost as the reserve settles. Negative-only settings retain their direct reduction. This is gain compensation, not a limiter, so sudden level increases, other engines and OUT can still produce over-full-scale peaks. Adjust OUT as necessary.
+**Try:** Clarity for a crowded vocal or Articulation for percussion. Focus is useful when only a narrow frequency region needs attention.
 
-Additional controls:
+*Original-mode settings:* SHAPE, TONE and DYN 0%; RESP 45 ms; ATTACK and MASK 50%.
 
-- SENS (0–100%, default 50%): relative onset sensitivity, without a fixed signal-level threshold.
-- AT TIME (8–100 ms, default 22 ms): changes the attack-recognition duration, retaining the minimum rounded gain-envelope times.
-- SU TIME (15–250 ms, default 45 ms): changes recovery of the body detector between transients. The effective time constants vary by mode.
-- SOFT (0–100%, default 0%): further rounds the gain transitions; it does not apply a low-pass filter to the audio.
-- FREQ (150–4000 Hz, default 650 Hz; Punch and Snap): adjusts the low-mid or high-mid onset detector crossover.
-- DECAY (60–600 ms, default 180 ms; Tail): adjusts the peak history used to recognise falling tails.
-- BODY (0–100%, default 50%; Body): increases the preference for held sound over falling tails.
+### SPECTRAL
 
-At the new-control defaults, the original three modes retain their previous sound. All nine knobs are sequencer targets and support MIDI Learn and host automation; the mode also supports automation and MIDI Learn. ATTACK and SUSTAIN must be nonzero to apply shaping. The time-domain graph scrolls the last approximately 1.28 seconds of input and output peak levels before downstream engines and global MIX/OUT, capturing maximum channel peaks every 5 ms. The graph shows actual gain changes, not a synthetic waveform or a detector prediction. Capture pauses while hidden.
+Uses six broad, adaptive frequency bands to rebalance the signal. Stereo-linked band gains preserve channel separation; the filter states themselves are independent.
 
-### Stereo modes
+| Mode | Description |
+| --- | --- |
+| Balance | Reduces dominant bands and lifts weaker bands. |
+| Contrast | Exaggerates the existing tonal balance by boosting dominant bands and reducing weaker ones. |
+| Detail | Follows each band's dynamics, reinforcing attacks and sustained upper-band detail. |
+| Reveal | Upward-only enhancement of quieter active bands, avoiding near-empty bands. |
+| Smooth | Downward-only restraint of dominant bands and excessive attacks. |
 
-- Dynamic: adapts the width modification to the existing mid/side balance. Positive WIDTH is stronger on narrow stereo material and restrained on wide material; negative WIDTH narrows wider material more strongly. TARGET controls the adaptive reference.
-- Focus: changes width in a band centred at FREQ. Q sets the width of that band. Positive WIDTH boosts the selected side region and negative WIDTH can remove that region from the side at its centre.
-- Full Band: widens or narrows the whole stereo image; at WIDTH 100% the side signal is four times its original amplitude with LO CUT and GUARD off. At -100% the output is mono with LO CUT off. FREQ is hidden.
-- High Band: changes the width predominantly above FREQ, leaving the low frequencies closer to their original stereo image.
-- Low Band: changes the width predominantly below FREQ, useful for centring the bass without collapsing the upper stereo image.
-- Spatial: widens high-frequency stereo information and generates additional decorrelated side information from the mid signal, including when stereo input contains identical left and right audio. FREQ protects the low frequencies from the generated spread. Negative WIDTH narrows the full image.
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; scales the wet contribution. |
+| RESP | 10–250 ms; adaptation speed (default 70 ms). |
+| RANGE | Maximum individual band correction; 100% original range, 0% no correction. |
+| TILT | Favours lower-band gain when negative or upper-band gain when positive. |
+| FOCUS | 60–14580 Hz; centre of the processing region. |
+| WIDTH | Narrows processing around FOCUS; 100% includes all bands and makes FOCUS inactive. |
+| LIFT | Balance / Reveal: upward gain. |
+| CUT | Contrast / Smooth: downward gain. |
+| ATTACK | Detail: per-band transient enhancement. |
 
-Enable STEREO using its LED. WIDTH has a centre detent at its neutral 0% setting. Raise WIDTH to widen and lower it to narrow; FREQ (40–4000 Hz) sets the crossover, Focus centre frequency or Spatial low-frequency protection. FREQ is hidden in Full Band and Dynamic. The seven additional controls are:
+The six bands are separated at approximately 120 Hz, 360 Hz, 1.08 kHz, 3.24 kHz and 9.72 kHz (adjusted for lower sample rates). WIDTH changes the weighting without moving these crossovers.
 
-- LO CUT (OFF–600 Hz, default OFF): protects low frequencies by high-pass filtering only the width modification. This leaves the existing bass stereo image rather than forcing it to mono.
-- GUARD (0–100%, default 0%): restrains positive widening when the input already has substantial side energy. Not a limiter or a guarantee of positive correlation.
-- RESP (10–250 ms, default 65 ms): adjusts the response of GUARD and Dynamic detection. Has no effect when neither detector is in use.
-- Q (0.35–4, default 0.71; Focus): increasing Q narrows the frequency region shaped by WIDTH.
-- SPREAD (0–100%, default 50%; Spatial): controls the amount of generated side audio, independently of existing-side widening.
-- DIFF (0–100%, default 50%; Spatial): adjusts the short allpass diffusion on the generated side. SPREAD and DIFF act during positive WIDTH.
-- TARGET (0–100%, default 50%; Dynamic): adjusts the adaptive reference for existing stereo activity.
+**Try:** Balance on uneven mixes, Reveal for buried detail or Smooth for excessive resonances. The INPUT/OUTPUT spectrum shows both boosts and cuts.
 
-All nine knobs are sequencer targets and support MIDI Learn and host automation; the mode supports MIDI Learn and automation. All six modes modify only the side signal, so the summed mono signal is retained (before any downstream clipping or other processing). Full Band, High Band, Low Band, Focus and Dynamic act on existing stereo differences; Spatial can also create width from mono material in a stereo bus. A mono host bus remains unchanged. Spatial uses a short internal side delay and allpass diffusion without delaying the dry/mid path or adding plugin latency. The original four modes retain their sound at the additional controls' defaults. At strong positive widths, peaks can increase and stereo correlation can decrease; use OUT to trim and check the stereo image on the intended material.
+*Original-mode settings:* TILT 0%; WIDTH and RANGE 100%; contextual controls 50%.
 
-The left-hand measured vectorscope overlays INPUT and OUTPUT with one shared automatic scale; vertical represents mid (mono) and horizontal represents side. Correlation is calculated from all audio samples over each approximately 40–50 ms capture, separately before and after STEREO. A correlation of 1 means the channels are in phase, 0 means no linear correlation, and -1 means opposite polarity; silence or an inactive channel has undefined correlation and shows dashes. The display captures only while visible, before subsequent engines and global MIX/OUT.
+### TRANSIENT
 
-### Phase modes
+Shapes the attack, body and decay of sounds with two independent bipolar controls. The gain envelope is rounded to reduce harsh modulation, and stereo-linked detection preserves left/right balance without crossfeeding audio.
 
-- Rotation: one to four cascaded second-order allpasses rotate the waveform around FREQ. Q changes the bandwidth. COLOUR adds phase-derived tonal emphasis at positive settings or cancellation at negative settings. Set COLOUR to 0%, AMOUNT and global MIX fully wet, and STAGES to an integer for pure unity-magnitude rotation.
-- Contour: blends the phase difference for broad boost or cut, controlled by bipolar COLOUR. Positive COLOUR reaches up to 12 dB of centred boost at 100% AMOUNT; negative COLOUR can produce a deep, phase-derived notch. Q controls the bandwidth.
-- Stereo Phase: rotates the side signal and, with SPREAD raised, creates additional frequency-selective side information from the mid signal. This can widen identical left/right input in a stereo bus while exactly retaining the summed mono signal before downstream processing. COLOUR can emphasise or attenuate the existing side signal; FREQ and Q set the area affected.
-- Dispersion: uses multiple staggered allpass sections for wider phase shaping, with adjustable stage count, Q, FREQ and COLOUR. The default coloured setting produces substantial tonal and transient changes; zero COLOUR provides pure allpass dispersion at full AMOUNT/MIX.
-- Alignment: manually offsets either stereo channel by up to 10 ms. Negative OFFSET delays the left channel; positive delays the right. AMOUNT blends the delay with the original. This is an intentionally differential delay, not automatic alignment; summing to mono can create cancellation, so audition the result. A zero OFFSET is neutral.
+| Mode | Description |
+| --- | --- |
+| Body | Favours held sound over falling tails. |
+| Classic | General-purpose broadband transient shaping. |
+| Punch | Longer, low-mid-weighted onset detection for kicks and percussion. |
+| Snap | High-mid onset detection for crisp articulation; applies broadband gain. |
+| Tail | Peak-history detection favours falling tails over body. |
 
-Enable PHASE via its independent LED. AMOUNT is 0–100%, FREQ 40–6000 Hz, Q 0.25–4, STAGES 1–4 (smoothly crossfaded during changes), COLOUR -100% to 100%, OFFSET -10 to 10 ms, and SPREAD 0–100%. Default settings include COLOUR 80%, two stages, Q 0.65, OFFSET 2 ms and SPREAD 65%; AMOUNT starts at neutral 0%. All seven knobs support sequencer modulation, MIDI Learn and host automation. Only the relevant controls for the selected mode appear. Stereo Phase and Alignment pass mono host buses unchanged.
+| Control | Function |
+| --- | --- |
+| ATTACK | −100% to 100%; softens or sharpens onsets. |
+| SUSTAIN | −100% to 100%; tightens or extends body/decay. |
+| SENS | 0–100%; relative onset sensitivity, not a fixed threshold (default 50%). |
+| AT TIME | 8–100 ms; attack recognition duration (default 22 ms). |
+| SU TIME | 15–250 ms; body detector recovery, varying by mode (default 45 ms). |
+| SOFT | 0–100%; rounds gain transitions without low-pass filtering (default 0%). |
+| FREQ | Punch / Snap: 150–4000 Hz; onset detector crossover (default 650 Hz). |
+| DECAY | Tail: 60–600 ms; peak history duration (default 180 ms). |
+| BODY | Body: 0–100%; preference for held sound over falling tails (default 50%). |
 
-The analytical response display occupies the left side of the middle panel, with knobs and MODE on its right. It displays magnitude (amber) and wrapped phase in degrees (teal); Stereo Phase also displays generated side magnitude. Both sides of a ±180° wrap reach the plot edges, with a dim vertical reset marker. At long Alignment offsets, the graph displays the range of values within each pixel when individual cycles become too narrow to resolve. The dB and DEG unit labels sit above and below their respective plots. For Alignment, the response represents the delayed channel. With the transport active and PHASE enabled, it follows recent effective sequenced control values; otherwise it previews the selected settings. It is not a spectrum analyser or a measurement of the incoming audio. The response represents the selected module, not the combined chain. Mono buses are identified for stereo-only modes. The graph is updated only while its page is visible, and while audio is running the processor publishes settings once per block for the display. All-pass filters alter group delay intentionally; Alignment delays one channel as an effect. There is no extra lookahead or reported plugin latency. Use OUT trim if the strong colour/contour settings or other engines increase peaks, and use global MIX fully wet when auditioning phase manipulation.
+**Try:** Positive ATTACK and negative SUSTAIN for punch and separation, or the opposite for a softer, fuller sound. Both controls at 0% are neutral.
 
-### Maximize modes
+A slow programme-level headroom reserve scales strong positive gains to preserve attack/sustain contrast and reduce harshness on loud material. Quieter signals recover their full boost as it settles; negative-only shaping retains its direct reduction.
 
-- Adaptive: uses programme-dependent recovery. A peak-to-average detector accelerates release after sparse peaks or restrains it on sustained dense material, while instantaneous linked peak protection preserves the sample ceiling.
-- Clean: increases drive into a stereo-linked sample-peak limiter. Immediate peak reduction, a 30 ms peak hold and gradual 150 ms release are used to retain steady bass waveforms and minimise release ripple.
-- Density: averages programme energy and applies more of the available gain to quieter passages and less to sustained louder passages. A smoothed gain envelope and the peak limiter provide dynamic levelling without intentionally clipping waveforms.
-- Hard Clip: sharply caps driven sample peaks for deliberate clipping colour and strong loudness.
-- Soft Clip: rounds strong peaks through a continuous-slope soft knee. This deliberately adds harmonic colour on driven material and can introduce aliasing at high drive because oversampling is not used.
+This is gain compensation, not limiting. There is no lookahead, and sudden peaks may exceed full scale. Use OUT to compensate. The original modes retain their response at the additional controls' defaults.
 
-Enable MAXIMIZE with its LED. AMOUNT adjusts input drive from 0 to 18 dB; at 0% the module fades to neutral bypass. CEILING sets the maximum sample peak at the module output, from -18 to 0 dBFS (default -1 dBFS). The seven additional controls are:
+### STEREO
 
-- REL (10–600 ms, default 150 ms): peak limiter release time.
-- HOLD (0–120 ms, default 30 ms): holds peak reduction before recovery. REL and HOLD affect the held limiter in Clean, Density and Adaptive, and the limiting part of the CLIP blend.
-- KNEE (0–100%, default 50%; Soft Clip): adjusts the width of the smooth clipping knee. Zero changes to hard clipping.
-- DENS (0–100%, default 50%; Density): adjusts the amount of available drive retained in sustained louder material.
-- RESP (25–250 ms, default 100 ms; Density/Adaptive): scales the programme detector and Density gain response relative to their original time constants.
-- ADAPT (0–100%, default 75%; Adaptive): controls how strongly the release time adapts to the recent peak-to-average ratio. Zero makes Adaptive operate like Clean.
-- CLIP (0–100%, default 100%; Soft Clip/Hard Clip): blends the held limiter with the chosen clip curve. Zero uses only held limiting and 100% uses only clipping. Both paths obey the selected ceiling; this is not a dry/wet mix.
+Adjusts existing left/right differences and, in Spatial mode, can generate new side information.
 
-All nine knobs can be sequenced, MIDI learned and automated; MODE supports MIDI Learn and host automation. The original three modes retain their previous sound at the added controls' defaults. MAXIMIZE is the last engine in the internal effect chain. All modes use a shared gain for left and right to retain stereo balance. With the engine enabled, a nonzero amount, completed enable fade, MIX fully wet and OUT at 0 dB, the selected sample-peak ceiling is respected by all five modes. This is a zero-lookahead sample-peak maximizer, not an oversampled true-peak mastering limiter. Heavy peak reduction can alter attacks; clipping intentionally introduces distortion and can alias. Short hold/release settings can increase bass-cycle modulation. Global MIX, OUT, internal bypass and subsequent processing in the host can raise peaks beyond the module ceiling. During enable/disable fades the dry signal is also blended. Start with modest AMOUNT and leave sufficient output headroom.
+| Mode | Description |
+| --- | --- |
+| Dynamic | Adapts widening/narrowing to existing stereo activity. |
+| Focus | Changes width around FREQ; Q sets the bandwidth. |
+| Full Band | Entire stereo image; with LO CUT and GUARD off, 100% gives four times the side amplitude, and −100% gives mono. |
+| High Band | Changes width mostly above FREQ. |
+| Low Band | Changes width mostly below FREQ. |
+| Spatial | Widens high-frequency content and generates decorrelated side audio from mid; negative WIDTH narrows the whole image. |
 
-The left-hand display scrolls approximately 1.28 seconds of measured pre- and post-MAXIMIZE peak levels and gain reduction. Gain reduction is the strongest reduction in each 5 ms bucket relative to the applied requested drive (including programme levelling, peak limiting and clipping). The lower graph spans 0 to -36 dB; the numerical readout can show greater reduction. Capture occurs only while the page is visible and before the downstream Gate, global MIX, OUT and global bypass.
+| Control | Function |
+| --- | --- |
+| WIDTH | −100% to 100%; narrow or widen (0% neutral, centre detent). |
+| FREQ | 40–4000 Hz; crossover, Focus centre or Spatial bass protection. Hidden in Full Band and Dynamic. |
+| LO CUT | OFF–600 Hz; high-pass filters only the width modification, preserving the original bass image (default OFF). |
+| GUARD | 0–100%; restrains widening when side energy is already substantial (default 0%). |
+| RESP | 10–250 ms; GUARD/Dynamic response (default 65 ms); inactive when neither detector is used. |
+| Q | Focus: 0.35–4; higher values narrow the affected band (default 0.71). |
+| SPREAD | Spatial: 0–100%; generated side amount (default 50%). |
+| DIFF | Spatial: 0–100%; diffusion of generated side (default 50%). |
+| TARGET | Dynamic: 0–100%; adaptive stereo reference (default 50%). |
 
-### Processing efficiency
+SPREAD and DIFF act with positive WIDTH. All six modes modify only the side signal, preserving the summed mono signal before downstream processing. Spatial can create width from identical L/R audio in a stereo bus; a mono host bus remains unchanged.
 
-Inactive engines skip their sample-level DSP and control interpolation after the enable or amount fade reaches zero. Their control ramps still advance in block-sized steps; frequency coefficients are recalculated only when the effective frequency changes. WARMTH uses a shared low-mid filter, peak tracker, dynamics detectors and tone state; it calculates only the selected or transitioning nonlinear paths. Frequency tuning is cached and the spectrum uses visible-only overlapping capture with editor-thread FFT analysis. PRESENCE shares an upper-mid filter between modes and runs the masking detector, focused filter/guard and harmonic generator only for the relevant or transitioning modes. It caches response and tuning coefficients and uses visible-only rolling spectrum capture. SPECTRAL splits the signal using five complementary one-pole filters per channel, evaluates the linked band gain targets at approximately 3 kHz and ramps the gains smoothly between updates. Response and focus conversions are cached, advanced band weighting and target limiting occur at the existing control rate, and muted engines skip sample-level processing after their fade-out. TRANSIENT runs only the selected detector (or transitioning detectors), uses precomputed envelope coefficients with smoothed time/sensitivity/softness scaling, caches the detector crossover coefficient, shares a slow linked programme-level detector, and skips shaping when both bipolar controls have reached neutral. Peak-envelope capture uses a preallocated SPSC queue only while its page is visible. STEREO skips neutral width and mono buses, uses a single shared crossover for the band modes and only runs its short fixed-buffer delay/allpass and mid filter in Spatial widening. Focus uses a normalized TPT side bandpass; Dynamic/GUARD use relative mid/side envelopes only when needed. LO CUT filters only the width modification and is skipped at OFF. Full Band at neutral new-control settings needs no filtering or diffusion. Cache tuning/response coefficients; the vectorscope uses visible-only fixed-capacity SPSC capture. PHASE caches second-order TPT allpass coefficients, shares the central cascade between Rotation and Contour, and only runs the relevant or transitioning paths. Stage changes interpolate adjacent cascade outputs. Stereo Phase uses side/mid allpasses and Alignment uses preallocated fractional delay buffers. Stereo-only modes bypass mono buses; disabled/neutral PHASE skips sample-level processing. The response graph calculates its curves only in the visible editor, without FFT or audio-thread allocation. MAXIMIZE caches drive, ceiling and release conversions, runs linked programme detectors only in Density/Adaptive, updates their targets at approximately 3 kHz, and skips fully inactive blocks and unused mode paths. The held clip blend runs only when required. The measured peak/GR display uses preallocated visible-only SPSC capture. The audio-processing paths of WARMTH, PRESENCE, SPECTRAL, TRANSIENT, STEREO, PHASE and MAXIMIZE require no oversampling, FFT, lookahead, reported latency or audio-thread heap allocation; the WARMTH, PRESENCE and SPECTRAL spectrum FFTs run only in the editor.
+**Try:** Low Band with negative WIDTH to centre bass, or Spatial to widen narrow sounds. Check the correlation meter and mono compatibility when widening heavily. GUARD cannot guarantee positive correlation.
 
-New hosts save Radiance state with the `RadianceParameters` tag. Radiance uses `.radiancepreset` presets and `.radianceseq` user sequences in `Radiance_Data`. Existing Template presets are deliberately separate. MIDI CC assignments live only in individual host project state.
+Spatial uses a short internal side delay/diffusion without delaying the dry/mid path or adding reported latency. Original modes retain their sound at the additional controls' defaults.
 
-Replace `Resources/logo.png` and `Resources/background.png` in place with final artwork, then rebuild. The two numbered README screenshots are references for artwork to be supplied later.
+### PHASE
+
+Controls phase relationships, waveform shape and stereo timing. Unlike the other displays, its graph calculates the module's response rather than analysing the audio.
+
+| Mode | Description |
+| --- | --- |
+| Alignment | Intentionally delays one stereo channel by up to 10 ms; not automatic alignment. |
+| Contour | Phase-derived boost or cut using bipolar COLOUR; up to 12 dB boost or a deep notch. |
+| Dispersion | Staggered allpass sections for wider phase and transient shaping. |
+| Rotation | Cascaded second-order allpasses rotate the waveform around FREQ. |
+| Stereo Phase | Rotates side and optionally generates frequency-selective side from mid, preserving mono sum. |
+
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; effect blend (default 0%). |
+| FREQ | 40 Hz–6 kHz; affected frequency region. |
+| Q | 0.25–4; bandwidth (default 0.65). |
+| STAGES | 1–4; allpass stages, smoothly crossfaded between values (default 2). |
+| COLOUR | −100% to 100%; phase-derived cancellation or emphasis (default 80%). |
+| OFFSET | −10 to 10 ms; negative delays left, positive delays right (default 2 ms). Zero is neutral. |
+| SPREAD | 0–100%; generated side in Stereo Phase (default 65%). |
+
+**Pure phase rotation:** Set COLOUR to 0%, AMOUNT and global MIX fully wet, and STAGES to an integer for unity-magnitude Rotation. Dispersion also provides pure allpass processing at zero COLOUR and full AMOUNT/MIX, intentionally altering group delay.
+
+**Stereo processing:** Stereo Phase can widen identical L/R signals on a stereo bus. Stereo Phase and Alignment bypass mono host buses. Alignment can cause cancellation when summed to mono, so audition the result.
+
+There is no lookahead or reported plugin latency. Use fully wet MIX when auditioning phase manipulation, and trim OUT if colour or contour raises peaks.
+
+### MAXIMIZE
+
+The last engine in the enhancement chain. It provides linked sample-peak limiting, dynamic levelling and clipping.
+
+| Mode | Description |
+| --- | --- |
+| Adaptive | Programme-dependent release, faster after sparse peaks and slower on dense material. |
+| Clean | Immediate peak reduction with held, gradual recovery to minimise bass-cycle ripple. |
+| Density | Smoothed programme levelling, adding more gain to quieter material. |
+| Hard Clip | Sharply caps peaks for deliberate clipping and loudness. |
+| Soft Clip | Continuous-slope clipping knee for rounded peaks and harmonic colour. |
+
+| Control | Function |
+| --- | --- |
+| AMOUNT | 0–100%; 0–18 dB input drive (0% fades to neutral bypass). |
+| CEILING | −18 to 0 dBFS; maximum module sample peak (default −1 dBFS). |
+| REL | 10–600 ms; limiter release (default 150 ms). |
+| HOLD | 0–120 ms; hold before recovery (default 30 ms). |
+| KNEE | Soft Clip: 0–100%; smooth clipping knee width, 0% hard clips (default 50%). |
+| DENS | Density: 0–100%; drive retained in sustained louder material (default 50%). |
+| RESP | Density / Adaptive: 25–250 ms; programme detector and levelling response (default 100 ms). |
+| ADAPT | Adaptive: 0–100%; release adaptation strength, 0% matches Clean (default 75%). |
+| CLIP | Soft / Hard Clip: 0–100%; held limiter to chosen clip curve, not dry/wet (default 100%). Both paths obey CEILING. |
+
+REL and HOLD also control the limiter portion of the CLIP blend. All modes use stereo-linked gain. The original modes retain their response at the additional controls' defaults.
+
+> **Ceiling:** All five modes respect the selected sample ceiling with MAXIMIZE enabled, nonzero AMOUNT, the enable fade complete, MIX fully wet and OUT at 0 dB. This is not a true-peak mastering limiter: global MIX, OUT, bypass/fades and later host processing can raise peaks above the ceiling.
+
+**Try:** Start with modest AMOUNT and use Clean for transparent peak control or Density for levelling. Short HOLD/REL may increase bass-cycle modulation; heavy reduction may alter attacks. Clipping intentionally adds distortion and may alias because it is not oversampled.
+
+### Understanding the displays
+
+Each display describes its own engine, including any processing applied by earlier engines but excluding later engines, the Gate, global MIX and OUT.
+
+| Display | What it shows | Range / analysis |
+| --- | --- | --- |
+| EXCITE | INPUT and generated ADDED signal, including overlapping source frequencies | 1024-point FFT |
+| BASS | INPUT and ADDED; magnitude of both added and removed content | 10 Hz–2 kHz; 8192–32768 samples, about 6 Hz resolution at 44.1–192 kHz |
+| AIR | INPUT and ADDED | 500 Hz–20 kHz; 1024 samples |
+| WARMTH | INPUT and ADDED, including Tape attenuation | 30 Hz–10 kHz; 4096–16384 samples |
+| PRESENCE | INPUT and ADDED | 100 Hz–16 kHz; 2048–8192 samples |
+| SPECTRAL | Actual INPUT and OUTPUT, including boosts and cuts | 20 Hz–20 kHz; 8192–32768 samples |
+| TRANSIENT | Measured input and output peak envelopes | Approximately 1.28 seconds, 5 ms peak capture |
+| STEREO | Measured input/output vectorscope and correlation | Shared automatic scale; correlation over approximately 40–50 ms |
+| PHASE | Calculated magnitude, wrapped phase and generated side in Stereo Phase | dB and degrees; follows effective sequenced settings during processing |
+| MAXIMIZE | Measured input/output peaks and gain reduction | Approximately 1.28 seconds, 5 ms capture; graph down to −36 dB, numerical reading may go lower |
+
+Spectrum analysers use Hann windows and editor-thread FFTs, limited by sample rate. Stereo FFT powers are averaged so out-of-phase content does not disappear. The longer analysis windows retain frequency resolution while overlapping capture keeps the displays responsive (BASS updates up to 30 times per second, with time-based peak decay of approximately 120 dB/s).
+
+- **Vectorscope:** vertical is mid (mono), horizontal is side. Correlation of 1 indicates in-phase channels, 0 no linear correlation, −1 opposite polarity. Silence or an inactive channel displays dashes.
+- **PHASE:** a dim vertical marker identifies each ±180° phase wrap. At long Alignment offsets, the plot shows the range within each pixel rather than unresolved individual cycles; the response represents the delayed channel. When inactive, the graph previews the controls; stereo-only modes identify mono buses.
+- **MAXIMIZE:** gain reduction is measured relative to requested drive, including levelling, limiting and clipping; the strongest reduction per capture interval is displayed.
+
+Displays capture or calculate data only while their page is visible. EXCITE shows IDLE when audio stops. These are local engine measurements or responses, not the final plugin output.
+
+### Sequencers, Gate and automation
+
+Radiance includes the shared Template v0.1.80 controls.
+
+| Feature | Operation |
+| --- | --- |
+| Three sequencers | Assign the engine knobs listed above to sequencer targets for rhythmic modulation. Bipolar controls can be modulated in either direction. |
+| Gate | Independent audio gate; processes the signal even when all ten engines are disabled. |
+| Host automation / MIDI Learn | Control engine parameters from the host or MIDI hardware. Contextual knobs remain associated with their respective modes. All TRANSIENT, STEREO, PHASE and MAXIMIZE knobs and relevant mode selections support automation/MIDI Learn. |
+| Global MIX / OUT | Blend dry/processed sound and adjust final output level. |
+| Preset browser | Save and recall sound settings and independent engine enable states. |
+
+Dropdowns are alphabetical, including engine modes and sequencer waveforms. Stored indices are unchanged. MIDI CC mappings are saved only in the individual host project state, not in sound presets or global settings.
+
+### Themes and display colours
+
+Open the Theme Editor using the gear button. The display palette is independent of the knob, panel and sequencer colours:
+
+| Theme entry | Affects |
+| --- | --- |
+| Display background, outline, grid, text / scales | All ten displays |
+| Display input | Input traces, legends, levels and correlation |
+| Display added signal | EXCITE, BASS, AIR, WARMTH and PRESENCE |
+| Display output | SPECTRAL, TRANSIENT, STEREO and MAXIMIZE |
+| Display phase magnitude, phase angle, generated side | PHASE curves and wrap markers |
+| Display gain reduction | MAXIMIZE trace, caption and readout |
+| Main effect LEDs | Enabled colour, ring and glow of all ten engine buttons; independent of other LEDs |
+
+The factory palette uses teal and gold traces and amber engine LEDs. Edit colours using the picker or hex input; reset, copy/paste, Save, Save As, Load and Save Default work as with the other theme entries.
+
+Older themes missing the eleven display colour attributes use the factory values. Save the theme to include them. Theme changes affect appearance only, not audio, sound presets or sequencer targets. GUI zoom is also available through the shared Template controls.
+
+### Portable data and performance
+
+Radiance stores its portable data in `Radiance_Data` alongside the plugin.
+
+| Item | Description |
+| --- | --- |
+| `.radiancepreset` | Sound presets |
+| `.radianceseq` | User sequences |
+| `RadianceParameters` | Radiance host-state tag |
+| MIDI CC assignments | Individual host project state only |
+
+Template presets are deliberately separate from Radiance presets.
+
+Disabled engines skip sample-level DSP once their fades complete. Neutral settings also skip unnecessary processing; unused mode paths and coefficient calculations are avoided. SPECTRAL and the MAXIMIZE programme detectors update targets at approximately 3 kHz and smooth the results.
+
+Display FFTs run on the editor thread, while rolling peak and vectorscope captures use preallocated queues. WARMTH through MAXIMIZE require no oversampling, audio-thread FFT or heap allocation, extra lookahead or reported latency.
 
 ## Build
 
-Put the Radiance folder beside `_Projects\_Tools` and double-click `- Build.bat`. The script closes PHI if it is running, configures a Windows x64 Release VST3, writes `Results.log`, and places the portable binary in `dist\Radiance.vst3`. It does not install the plugin.
+### Prerequisites
+
+- Visual Studio Community 2026 with the C++ desktop workload.
+- CMake 4.5.1 in `_Projects\_Tools\cmake\_4.5.1`.
+- JUCE 9.0.4 in `_Projects\_Tools\JUCE_9.0.4`.
+
+Place the Radiance project folder alongside `_Projects\_Tools`, then double-click **`- Build.bat`**.
+
+The script closes PHI if running, configures a Windows x64 Release VST3 build, writes `Results.log` and places the portable binary in `dist\Radiance.vst3`. It does not install the plugin.
+
+To replace the artwork, update `Resources/logo.png` and `Resources/background.png` in place and rebuild. The two numbered README screenshot references are reserved for the supplied artwork.
 
 ## Testing
 
-Build in Visual Studio 2026, scan Radiance in PHI or another VST3 host, confirm its unique identity and transparent output with Gate OFF and OUT 0 dB, test EXCITE on low and high content at each mode and FOCUS setting, then toggle its LED and automate Amount and Focus. Verify the label/LED spacing and single-name information strip at every selector. Test independent LED state, project and preset recall, all three sequencer banks and independent Gate. For BASS, audition each mode with bass tones, drums and complex material; test modal changes, neutral amount, power and sequencer modulation. Standalone DSP tests measured the improvement in wet-minus-dry RMS for all eight modes at two signal levels and three sample rates, and checked bass octave tracking, finite output, silence and channel separation. AIR standalone DSP tests checked strong wet-minus-dry residuals at two input levels, high-frequency selectivity, harmonic generation, silence, independent channel state, reset and finite output during control sweeps. Audition all five AIR modes in the host and verify modulation and preset recall. Advanced WARMTH standalone tests cover five sample rates (32–192 kHz), two input levels, original-mode sample equality at neutral settings, distinct harmonic generation, low-mid selectivity, every new control at both extremes, correct mode-dependent controls, DC rejection, silence, channel isolation and tuning/mode transitions. Spectrum tests verify contiguous rolling capture, overflow recovery and measured harmonic bins. Offline replay of the dry user recording at full AMOUNT showed a strong wet-minus-dry residual in all five modes, including at reduced input level; several modes exceed full scale on the unattenuated clip and need OUT trim. Audition the five WARMTH modes and verify the contextual controls, MIDI Learn, sequencer modulation, preset recall, spectrum and idle-engine optimization in a Windows host. Advanced PRESENCE standalone tests cover five sample rates (32–192 kHz), two signal levels, original-mode sample equality, control extremes and mode relevance, frequency selectivity, attack/sustain contrast, Clarity masking-band attenuation, moving centre frequency, silence, independent channel state and stable transitions. Spectrum tests verify overlapping capture, overflow recovery and measured Edge harmonic bins. Offline replay of the previous dry user recording confirmed strong wet-minus-dry differences in all five modes, including reduced input level. Audition PRESENCE and verify the new GUI, modulation, spectrum, recall and CPU usage in the host. Advanced SPECTRAL standalone tests cover five sample rates (32–192 kHz), two signal levels, exact original-mode equality (including crossfades), opposite Balance/Contrast tonal changes, Detail attack/sustain contrast, Reveal and Smooth behaviour, every new control and mode-dependent relevance, exact zero-range/zero-amount transparency, response time changes, silence/reset, linked stereo and stable parameter/mode transitions. Spectrum tests verify rolling capture, overload recovery and measured boost/cut bins. Offline replay of the previous dry recording confirmed strong changes at both input levels, with some full-amount modes requiring OUT attenuation. Audition all five modes and verify controls, automation, MIDI Learn, sequencer targets, spectrum, recall and CPU in the host. Advanced TRANSIENT standalone checks at 32–192 kHz passed for exact original-mode sample equality including crossfades, all seven new control extremes and mode relevance, opposing Body/Tail response to steady and decaying material, neutral transparency, linked stereo, channel isolation, finite control sweeps and rolling peak capture with overload recovery. Offline replay of the dry recording at full ATTACK and SUSTAIN confirmed distinct processing in all five modes at two input levels; Body can exceed full scale on the unattenuated recording, so adjust OUT. Windows build, GUI, listening and CPU verification remain pending. Earlier TRANSIENT standalone tests cover five sample rates (32–192 kHz), two signal levels, positive and negative Attack/Sustain controls, distinct punch and tail emphasis, zero-control transparency, stereo linkage, channel isolation, silence/reset and parameter/mode transitions. Comparative v0.1.9 tests verified reduced onset gain motion and steady bass ripple, but a user recording exposed a remaining artifact from the sample-dependent headroom knee. In v0.1.10, offline replay of the bypassed portion of that recording at ATTACK and SUSTAIN both 100% confirms that the replacement slow reserve reduces normalized 6–12 kHz energy by about 12–13 dB and 12–20 kHz energy by about 27–28 dB compared with v0.1.9, bringing both close to the dry recording. Replay peaks remain below full scale. Standalone signed attack/sustain, neutral state and stereo tests also pass at all five test sample rates. Earlier standalone tests pass. Audition TRANSIENT with percussion, bass, instruments and full mixes; verify negative and positive sequencer modulation, both centre detents and preset recall. Advanced STEREO standalone checks at 32–192 kHz verify exact original-mode sample equality including crossfades, frequency-selective Focus peak/notch, Dynamic response to narrow/wide input, every new control and mode relevance, neutral transparency, linked mono sum, stable sweeps and measured vectorscope/correlation capture (including mono buses, silence and hidden-frame discard). Offline replay of the previous dry recording shows distinct processing; strong widening can exceed full scale, so adjust OUT. Windows build, GUI, listening and full-plugin CPU remain pending. Earlier STEREO standalone DSP checks at five sample rates (32–192 kHz) verify exact neutral transparency, up to fourfold full-band side amplitude, band selectivity, complete Full Band and Spatial narrowing at -100%, strongly audible generated side information from stereo-bus mono material, bass protection, balanced broadband spread, summed mono preservation, silence/reset and finite output through signed width, frequency and mode sweeps. Audition all six modes, test a mono bus and identical L/R material in a stereo bus, verify WIDTH centre detent, contextual visibility, the vectorscope and correlation, modulation and preset recall. PHASE standalone tests at five sample rates (32–192 kHz) and multiple input levels verify unity steady-tone magnitude with Rotation at full amount, up to 7.96 dB centred Contour enhancement, substantial transient waveform differences and stereo-side phase changes, exact neutral amount, mono-sum preservation in Stereo Phase, channel isolation in Rotation and Contour, silence/reset, frequency/mode sweeps and finite output. Pure sine tests show no measurable newly generated harmonic energy within the test tolerance. Audition all three modes with MIX fully wet, sweep FREQ, try both sustained and percussive material and adjust OUT when Contour increases peaks. Verify the sequencer targets, mode automation, MIDI Learn and recall. Advanced MAXIMIZE standalone checks at 32–192 kHz confirm exact original-mode equality including crossfades, all seven added controls and contextual relevance, ceiling compliance at full blend even during mode and parameter sweeps, linked stereo gain, mono support, neutral bypass, silence/reset, distinct hard clipping, Adaptive at zero ADAPT matching Clean, and measured rolling peak/GR capture with overflow recovery. Replay of the dry recording at full AMOUNT and -1 dBFS gave approximately 5.9 dB RMS gain for Adaptive and 9.4 dB for Hard Clip, both sample-ceiling compliant; Windows VST3 compilation, listening, GUI and full-plugin CPU verification remain pending. Earlier MAXIMIZE standalone checks at five sample rates (32–192 kHz) verify neutral bypass, up to 18 dB quiet-signal gain, ceiling compliance in each mode and during mode/control sweeps, strong RMS gain on real audio, linked stereo, mono support, silence/reset, stable clean limiting of 20–1000 Hz tones, and intentional Soft Clip harmonics. Replay of the dry section of the user recording at full AMOUNT and -1 dBFS ceiling gives approximately 6.0 dB, 3.9 dB and 9.4 dB RMS increase for Clean, Density and Soft Clip, respectively; all three meet the selected sample ceiling. Check heavy peaks and listen for onset changes, compare full-wet modes, verify the nine sequencer targets, peak/GR display, automation, recall, and test all ten engines together in the Windows host. Expanded PHASE standalone tests at five sample rates (32–192 kHz) check exact correspondence between analytical complex response and audio processing, pure allpass response, approximately 12 dB contour peak and deep notch, mono-to-side generation and stereo mono-sum preservation, signed integer/fractional alignment, stable control sweeps, and exact neutral bypass. Offline replay of the user recording at maximum Amount with default coloured settings measured approximately 5.7 dB, 9.3 dB and 4.7 dB RMS gain for Rotation, Contour and Dispersion, respectively; Stereo Phase generated substantial side energy and Alignment changed stereo timing while retaining channel magnitude. Confirm the contextual controls, response graph, selector/LED spacing, new modulation targets and audible results in the Windows host. Full-plugin CPU measurements and Windows build/listening verification for this version remain pending.
+### Host checks
+
+- Build, scan in PHI or another VST3 host and confirm Radiance appears under its own identity.
+- With Gate off, all engines off and OUT at 0 dB, confirm transparent audio.
+- Verify mode changes, LED independence, contextual controls, tooltips, selector spacing and the single-name information strip.
+- Test preset and project recall, all three sequencer banks, host automation, MIDI Learn, the independent Gate, theme colours and GUI zoom.
+- Confirm displays follow the selected module, stop capturing while hidden and recover correctly after reopening.
+- Test silence, mono/stereo input, quiet/loud material and control sweeps. Check headroom and CPU with all ten engines enabled.
+
+### Engine checks
+
+| Engine | Test and expected result |
+| --- | --- |
+| EXCITE | Compare all five modes and sweep FOCUS/DRIVE on quiet and loud material; audible, distinct harmonic colour. Check the added spectrum and neutral AMOUNT. |
+| BASS | Use tones, single bass notes, drums and complex input. Confirm band selectivity, octave tracking, contextual controls and neutral bypass. |
+| AIR | Audition all five modes; compare upper-band lift, harmonic generation and guard action without cutting dry sibilance. |
+| WARMTH | Check low-mid selectivity, compression, bias and body controls; verify the spectrum measures actual added content. |
+| PRESENCE | Check masking reduction, centre-frequency changes, attack/decay contrast and mode-specific controls. |
+| SPECTRAL | Compare opposite Balance/Contrast responses, Reveal lift, Smooth restraint and Detail attacks; zero RANGE or AMOUNT should be transparent. |
+| TRANSIENT | Use drums, bass and sustained sounds; check signed ATTACK/SUSTAIN, Body/Tail distinction, softened envelopes, centre detents and rolling peak display. |
+| STEREO | Test identical L/R input, narrow/wide stereo and a mono bus. Verify side generation, mono-sum preservation, frequency focus, correlation and neutral width. |
+| PHASE | Audition all five modes fully wet; verify pure allpass rotation, contour boost/notch, side generation, signed alignment and analytical response. |
+| MAXIMIZE | Check every mode and CLIP blend at full wet and OUT 0 dB; confirm sample-ceiling compliance, gain reduction, stereo linkage and neutral amount. |
+
+### Validation status
+
+The supplied development validation includes standalone DSP tests at multiple input levels and sample rates from 32–192 kHz, covering neutral settings, mode differences, parameter extremes, silence/reset, stable transitions and channel behaviour. Additional checks covered measured display captures and overflow recovery, original-mode equivalence at neutral expanded-control settings, and offline audio replay.
+
+Strong enhancement settings can exceed full scale; replay tests confirmed that OUT trim may be needed. MAXIMIZE met its sample ceiling under the full-wet test conditions. PHASE tests confirmed correspondence between the analytical response and audio processing, and TRANSIENT tests verified reduced high-frequency artifacts with its slow headroom reserve.
+
+Windows VST3 compilation, GUI/listening verification and full-plugin CPU measurements for this version remain pending in the supplied validation notes.
+
+See [Changelog.md](Changelog.md) for development history.
