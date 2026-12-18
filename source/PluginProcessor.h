@@ -1,0 +1,455 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include "RadianceSequencer.h"
+#include "RadianceExciter.h"
+#include "RadianceExciteSpectrum.h"
+#include "RadianceBass.h"
+#include "RadianceAir.h"
+#include "RadianceWarmth.h"
+#include "RadiancePresence.h"
+#include "RadianceSpectral.h"
+#include "RadianceTransient.h"
+#include "RadianceTransientDisplay.h"
+#include "RadianceStereo.h"
+#include "RadianceStereoDisplay.h"
+#include "RadiancePhase.h"
+#include "RadianceMaximize.h"
+#include "RadianceMaximizeDisplay.h"
+#include "ThemePalette.h"
+#include <array>
+#include <cstdint>
+#include <optional>
+
+class RadianceAudioProcessor final : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    RadianceAudioProcessor();
+    ~RadianceAudioProcessor() override;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    using juce::AudioProcessor::processBlock;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlockBypassed;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    bool isBusesLayoutSupported(const BusesLayout&) const override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    // Internal power is an ordinary automatable parameter, not the VST3
+    // host bypass flag. JUCE supplies the separate native bypass parameter.
+    // Keep CC capture in both audio callbacks, including host bypass.
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+    // MIDI learn is independent of preset state. All mapping edits and host
+    // notifications run on the message thread; audio only captures CC bytes.
+    void setExciteDisplayEnabled(bool enabled) noexcept
+    { exciteDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readExciteDisplay(radiancefx::excitedisplay::Frame& frame) noexcept
+    { return exciteDisplayCapture.read(frame); }
+    void setBassDisplayEnabled(bool enabled) noexcept
+    { bassDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readBassDisplay(radiancefx::excitedisplay::BassFrame& frame) noexcept
+    { return bassDisplayCapture.read(frame); }
+    void setAirDisplayEnabled(bool enabled) noexcept
+    { airDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readAirDisplay(radiancefx::excitedisplay::Frame& frame) noexcept
+    { return airDisplayCapture.read(frame); }
+    void setWarmthDisplayEnabled(bool enabled) noexcept
+    { warmthDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readWarmthDisplay(radiancefx::excitedisplay::WarmthFrame& frame) noexcept
+    { return warmthDisplayCapture.read(frame); }
+    void setPresenceDisplayEnabled(bool enabled) noexcept
+    { presenceDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readPresenceDisplay(radiancefx::excitedisplay::PresenceFrame& frame) noexcept
+    { return presenceDisplayCapture.read(frame); }
+    void setSpectralDisplayEnabled(bool enabled) noexcept
+    { spectralDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readSpectralDisplay(radiancefx::excitedisplay::SpectralFrame& frame) noexcept
+    { return spectralDisplayCapture.read(frame); }
+    void setTransientDisplayEnabled(bool enabled) noexcept
+    { transientDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readTransientDisplay(radiancefx::transientdisplay::Frame& frame) noexcept
+    { return transientDisplayCapture.read(frame); }
+    void setStereoDisplayEnabled(bool enabled) noexcept
+    { stereoDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readStereoDisplay(radiancefx::stereodisplay::Frame& frame) noexcept
+    { return stereoDisplayCapture.read(frame); }
+    void setMaximizeDisplayEnabled(bool enabled) noexcept
+    { maximizeDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readMaximizeDisplay(radiancefx::maximizedisplay::Frame& frame) noexcept
+    { return maximizeDisplayCapture.read(frame); }
+    void setPhaseDisplayEnabled(bool enabled) noexcept
+    { phaseDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readPhaseDisplay(std::array<float, 8>& values, std::uint32_t& generation) const noexcept
+    {
+        const auto before = phaseDisplayGeneration.load(std::memory_order_acquire);
+        if (before == 0 || (before & 1u) != 0) return false;
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = phaseDisplayValues[i].load(std::memory_order_relaxed);
+        const auto after = phaseDisplayGeneration.load(std::memory_order_acquire);
+        if (before != after) return false;
+        generation = after;
+        return true;
+    }
+    int getInstanceZoom() const noexcept { return instanceZoom.load(); }
+    void setInstanceZoom(int value) noexcept { instanceZoom.store(juce::jlimit(75, 300, value)); }
+    void saveDefaultZoom() const;
+    // Message-thread-only component palette, never serialized with host/preset state.
+    templateTheme::Palette& componentPalette() noexcept { return componentColours; }
+    juce::File& componentThemeFile() noexcept { return associatedThemeFile; }
+    const juce::File& componentThemeSettings() const noexcept { return themeSettings; }
+    bool isMidiLearnTarget(const juce::String& id) const;
+    void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
+    static juce::Array<juce::File> listUserSequences();
+    int getSelectedWaveform(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedWaveforms[static_cast<size_t>(bank)]; }
+    juce::File getSelectedUserSequence(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedUserSequences[static_cast<size_t>(bank)]; }
+    void selectWaveform(int index, bool force = false, int bank = 0);
+    bool selectUserSequence(const juce::File&, bool force = false, int bank = 0);
+    void armMidiLearn(const juce::String& id);
+    void cancelMidiLearn();
+    void clearMidiLearn(const juce::String& id);
+    int getMidiLearnCC(const juce::String& id) const;
+    juce::String getArmedMidiLearn() const
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        return midiArmedId;
+    }
+    juce::AudioProcessorValueTreeState parameters;
+    static juce::AudioProcessorValueTreeState::ParameterLayout
+        createParameterLayout();
+    static juce::File getDataDirectory();
+    static juce::File getSettingsDirectory();
+    static juce::File getPresetsDirectory();
+    static juce::File getSequencesDirectory();
+    juce::Result savePresetToFile(const juce::File&);
+    juce::Result loadPresetFromFile(const juce::File&);
+    juce::File getCurrentPresetFile() const;
+    std::optional<float> getSavedParameterValue(
+        const juce::String& parameterId) const;
+    struct SequencerDisplaySteps { int sequence; int gate; };
+    SequencerDisplaySteps getSequencerDisplaySteps(int bank) const noexcept
+    {
+        const auto snapshot = sequencerDisplaySteps.load(std::memory_order_relaxed);
+        return { static_cast<int>((snapshot >> (6 * bank)) & 63u) - 1,
+                 static_cast<int>((snapshot >> 18) & 63u) - 1 };
+    }
+    int assignedSequencerBank(int targetChoice) const noexcept;
+    dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
+    bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
+    void randomiseSequencerTargets(int bank);
+    void removeSequencerTarget(int bank, int slot);
+    juce::Colour sequencerColour(int bank) const noexcept
+    { return templateTheme::colour(componentColours, templateTheme::sequencerRole(bank)); }
+    std::optional<float> getSequencerAnimatedNormalised(
+        const juce::String& parameterId) const noexcept;
+
+private:
+    templateTheme::Palette componentColours = templateTheme::factoryPalette();
+    juce::File associatedThemeFile, themeSettings;
+    std::atomic<int> instanceZoom { 100 };
+    void initialiseInterfaceState();
+    void stripInstanceProperties(juce::ValueTree&);
+    void dispatchMidiValue(const juce::String&, int);
+    std::array<int, radiancefx::sequencer::bankCount> selectedWaveforms { 4, 4, 4 };
+    std::array<juce::File, radiancefx::sequencer::bankCount> selectedUserSequences;
+    static constexpr int midiCCCount = 120; // Channel-mode CCs 120–127 are reserved.
+    std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
+    // First captured position for a restored mapping, even if several CCs
+    // arrive before the first timer update. Published before midiIncoming.
+    static_assert(std::atomic<int>::is_always_lock_free, "MIDI capture must be lock-free");
+    std::array<std::atomic<int>, midiCCCount> midiFirstValue {};
+    std::array<std::uint64_t, midiCCCount> midiConsumed {};
+    // Mapping state is per processor instance, never shared on disk. Host state
+    // callbacks can run outside the message thread; capture never takes this lock.
+    mutable juce::CriticalSection midiStateLock;
+    std::array<juce::String, midiCCCount> midiMapping {};
+    // The audio producer acknowledges a restore before publishing fresh CCs.
+    // Old pending events must not reach newly restored assignments.
+    std::atomic<unsigned int> midiCaptureGeneration { 0 };
+    std::atomic<unsigned int> midiCaptureAcknowledged { 0 };
+    static_assert(std::atomic<unsigned int>::is_always_lock_free, "MIDI capture must be lock-free");
+    std::atomic<std::uint64_t> midiLatest { 0 };
+    std::atomic<bool> midiCaptureEnabled { false };
+    std::uint64_t midiSerial = 0; // Audio thread only.
+    std::uint64_t midiArmAfter = 0;
+    std::uint64_t midiLastDrained = 0;
+    juce::String midiArmedId;
+    void captureMidiCC(const juce::MidiBuffer&) noexcept;
+    void timerCallback() override;
+    void updateMidiCapture();
+    void writeMidiMappingsToState(juce::ValueTree&) const;
+    void restoreMidiMappingsFromState(juce::ValueTree&);
+    void notifyMidiMappingChanged();
+    static constexpr int stateSchemaVersion = 21;
+    static constexpr int channelCount = 2;
+    using LinearSmoother = juce::SmoothedValue<
+        float, juce::ValueSmoothingTypes::Linear>;
+
+    struct ParameterPointers
+    {
+        std::atomic<float>* exciteAmount = nullptr;
+        std::atomic<float>* exciteFocus = nullptr;
+        std::atomic<float>* exciteMode = nullptr;
+        std::atomic<float>* exciteDrive = nullptr;
+        std::atomic<float>* exciteOrder = nullptr;
+        std::atomic<float>* exciteTone = nullptr;
+        std::atomic<float>* exciteDynamics = nullptr;
+        std::atomic<float>* bassAmount = nullptr;
+        std::atomic<float>* bassFrequency = nullptr;
+        std::atomic<float>* bassMode = nullptr;
+        std::atomic<float>* bassShape = nullptr;
+        std::atomic<float>* bassLowCut = nullptr;
+        std::atomic<float>* bassDynamics = nullptr;
+        std::atomic<float>* bassResponse = nullptr;
+        std::atomic<float>* bassHarmonic = nullptr;
+        std::atomic<float>* bassSubBlend = nullptr;
+        std::atomic<float>* bassBody = nullptr;
+        std::atomic<float>* airAmount = nullptr;
+        std::atomic<float>* airFrequency = nullptr;
+        std::atomic<float>* airMode = nullptr;
+        std::atomic<float>* airShape = nullptr;
+        std::atomic<float>* airTone = nullptr;
+        std::atomic<float>* airDynamics = nullptr;
+        std::atomic<float>* airResponse = nullptr;
+        std::atomic<float>* airHarmonic = nullptr;
+        std::atomic<float>* airGuard = nullptr;
+        std::atomic<float>* warmthAmount = nullptr;
+        std::atomic<float>* warmthFrequency = nullptr;
+        std::atomic<float>* warmthMode = nullptr;
+        std::atomic<float>* warmthDrive = nullptr;
+        std::atomic<float>* warmthShape = nullptr;
+        std::atomic<float>* warmthTone = nullptr;
+        std::atomic<float>* warmthDynamics = nullptr;
+        std::atomic<float>* warmthComp = nullptr;
+        std::atomic<float>* warmthBias = nullptr;
+        std::atomic<float>* warmthBody = nullptr;
+        std::atomic<float>* presenceAmount = nullptr;
+        std::atomic<float>* presenceFrequency = nullptr;
+        std::atomic<float>* presenceMode = nullptr;
+        std::atomic<float>* presenceShape = nullptr;
+        std::atomic<float>* presenceTone = nullptr;
+        std::atomic<float>* presenceDynamics = nullptr;
+        std::atomic<float>* presenceResponse = nullptr;
+        std::atomic<float>* presenceAttack = nullptr;
+        std::atomic<float>* presenceMask = nullptr;
+        std::atomic<float>* presenceGuard = nullptr;
+        std::atomic<float>* presenceHarmonic = nullptr;
+        std::atomic<float>* spectralAmount = nullptr;
+        std::atomic<float>* spectralResponse = nullptr;
+        std::atomic<float>* spectralMode = nullptr;
+        std::atomic<float>* spectralTilt = nullptr;
+        std::atomic<float>* spectralFocus = nullptr;
+        std::atomic<float>* spectralWidth = nullptr;
+        std::atomic<float>* spectralRange = nullptr;
+        std::atomic<float>* spectralLift = nullptr;
+        std::atomic<float>* spectralCut = nullptr;
+        std::atomic<float>* spectralAttack = nullptr;
+        std::atomic<float>* transientAttack = nullptr;
+        std::atomic<float>* transientSustain = nullptr;
+        std::atomic<float>* transientMode = nullptr;
+        std::atomic<float>* transientSensitivity = nullptr;
+        std::atomic<float>* transientAttackTime = nullptr;
+        std::atomic<float>* transientSustainTime = nullptr;
+        std::atomic<float>* transientSoftness = nullptr;
+        std::atomic<float>* transientDetectorFrequency = nullptr;
+        std::atomic<float>* transientDecayTime = nullptr;
+        std::atomic<float>* transientBodyWeight = nullptr;
+        std::atomic<float>* stereoWidth = nullptr;
+        std::atomic<float>* stereoFrequency = nullptr;
+        std::atomic<float>* stereoMode = nullptr;
+        std::atomic<float>* stereoLowCut = nullptr;
+        std::atomic<float>* stereoGuard = nullptr;
+        std::atomic<float>* stereoResponse = nullptr;
+        std::atomic<float>* stereoFocusQ = nullptr;
+        std::atomic<float>* stereoDiffusion = nullptr;
+        std::atomic<float>* stereoSpread = nullptr;
+        std::atomic<float>* stereoTarget = nullptr;
+        std::atomic<float>* phaseAmount = nullptr;
+        std::atomic<float>* phaseFrequency = nullptr;
+        std::atomic<float>* phaseQ = nullptr;
+        std::atomic<float>* phaseStages = nullptr;
+        std::atomic<float>* phaseColour = nullptr;
+        std::atomic<float>* phaseOffset = nullptr;
+        std::atomic<float>* phaseSpread = nullptr;
+        std::atomic<float>* phaseMode = nullptr;
+        std::atomic<float>* maximizeAmount = nullptr;
+        std::atomic<float>* maximizeCeiling = nullptr;
+        std::atomic<float>* maximizeMode = nullptr;
+        std::atomic<float>* maximizeRelease = nullptr;
+        std::atomic<float>* maximizeHold = nullptr;
+        std::atomic<float>* maximizeKnee = nullptr;
+        std::atomic<float>* maximizeDensity = nullptr;
+        std::atomic<float>* maximizeResponse = nullptr;
+        std::atomic<float>* maximizeAdapt = nullptr;
+        std::atomic<float>* maximizeClipMix = nullptr;
+        std::atomic<float>* mix = nullptr;
+        std::atomic<float>* output = nullptr;
+        std::atomic<float>* bypass = nullptr;
+        std::atomic<float>* sequencerEnabled = nullptr;
+        std::atomic<float>* sequencerHostSync = nullptr;
+        std::atomic<float>* sequencerRate = nullptr;
+        std::atomic<float>* sequencerStart = nullptr;
+        std::atomic<float>* sequencerEnd = nullptr;
+        std::atomic<float>* sequencerDirection = nullptr;
+        std::atomic<float>* sequencerBipolar = nullptr;
+        std::atomic<float>* sequencerUnipolarNegative = nullptr;
+        std::atomic<float>* sequencerAttack = nullptr;
+        std::atomic<float>* sequencerRelease = nullptr;
+        std::atomic<float>* sequencerPeak = nullptr;
+        std::atomic<float>* sequencerMove = nullptr;
+        std::atomic<float>* sequencerGateShortLength = nullptr;
+        std::atomic<float>* sequencerGateLongLength = nullptr;
+        std::atomic<float>* sequencerGateAttack = nullptr;
+        std::atomic<float>* sequencerGateRelease = nullptr;
+        std::atomic<float>* sequencerGateMode = nullptr;
+        std::array<std::atomic<float>*, radiancefx::sequencer::stepCount>
+            sequencerSteps {};
+        std::array<std::atomic<float>*, radiancefx::sequencer::stepCount>
+            sequencerGateSteps {};
+        std::array<std::atomic<float>*, radiancefx::sequencer::targetSlotCount>
+            sequencerTargets {};
+        std::array<std::atomic<float>*, radiancefx::sequencer::targetSlotCount>
+            sequencerTargetEnabled {};
+        std::array<std::atomic<float>*, radiancefx::sequencer::targetSlotCount>
+            sequencerTargetDepth {};
+        std::array<std::atomic<float>*, radiancefx::sequencer::targetSlotCount> sequencerTargetPhase {};
+    } raw;
+    std::array<ParameterPointers, radiancefx::sequencer::bankCount - 1> extraBanks {};
+    std::atomic<float>* masterSequencerEnabled = nullptr;
+    const ParameterPointers& bankPointers(int bank) const noexcept
+    { return bank == 0 ? raw : extraBanks[static_cast<size_t>(bank - 1)]; }
+
+    void bindParameterPointers();
+    radiancefx::sequencer::TargetLayout sequencerTargetLayout() const noexcept;
+    static bool validateSequencerTargetState(const juce::ValueTree&);
+    void setSequencerTargetValue(const juce::String& id, float value);
+    void setSavedParameterState(const juce::ValueTree&);
+    static float load(const std::atomic<float>*) noexcept;
+    bool isSequencerTargetAssigned(int targetChoice) const noexcept;
+    float applySequencerFrames(int targetChoice, float baseValue,
+        const std::array<radiancefx::sequencer::ModulationFrame, radiancefx::sequencer::bankCount>& frames) const noexcept;
+
+    static float sanitiseSample(float sample, float limit) noexcept;
+
+    struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
+    std::array<BankClock, radiancefx::sequencer::bankCount> bankClocks {};
+    // Four six-bit fields (three banks and Gate); zero denotes no active step.
+    std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
+    std::array<radiancefx::sequencer::ModulationFrame, radiancefx::sequencer::bankCount> previousFrames {};
+    radiancefx::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
+    std::array<juce::RangedAudioParameter*, radiancefx::sequencer::targets.size()>
+        sequencerTargetParameters {};
+    mutable std::array<std::atomic<float>, radiancefx::sequencer::targets.size()>
+        sequencerAnimatedNormalised {};
+
+    double currentSampleRate = 44100.0;
+    std::array<std::atomic<float>*, 10> modulePower {};
+    LinearSmoother mixValue;
+    LinearSmoother outputGainValue;
+    LinearSmoother bypassValue;
+    LinearSmoother exciteLevel;
+    LinearSmoother excitePole;
+    LinearSmoother exciteDrive, exciteOrder, exciteTone, exciteDynamics;
+    std::array<LinearSmoother, radiancefx::Exciter::count> exciteModeWeights;
+    std::atomic<bool> exciteDisplayEnabled { false };
+    radiancefx::excitedisplay::Capture exciteDisplayCapture;
+    radiancefx::Exciter exciter;
+    radiancefx::Bass bass;
+    LinearSmoother bassLevel, bassTuning, bassShape, bassCutCoefficient, bassCutMix;
+    LinearSmoother bassResponseCoefficient, bassDynamics, bassHarmonic, bassSubBlend, bassBody;
+    float lastBassLowCut = 0.0f, lastBassResponse = 0.0f;
+    std::atomic<bool> bassDisplayEnabled { false };
+    radiancefx::excitedisplay::BassCapture bassDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Bass::count> bassModeWeights;
+    radiancefx::Air air;
+    LinearSmoother airLevel, airShape, airTone, airDynamics, airResponseCoefficient, airHarmonic, airGuard;
+    float lastAirResponse = 0.0f;
+    std::atomic<bool> airDisplayEnabled { false };
+    radiancefx::excitedisplay::Capture airDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Air::coefficientCount> airCoefficients;
+    std::array<LinearSmoother, radiancefx::Air::count> airModeWeights;
+    radiancefx::Warmth warmth;
+    LinearSmoother warmthLevel, warmthTuning;
+    LinearSmoother warmthDrive, warmthShape, warmthTone, warmthDynamics;
+    LinearSmoother warmthComp, warmthBias, warmthBody;
+    std::atomic<bool> warmthDisplayEnabled { false };
+    radiancefx::excitedisplay::WarmthCapture warmthDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Warmth::count> warmthModeWeights;
+    radiancefx::Presence presence;
+    LinearSmoother presenceLevel;
+    LinearSmoother presenceShape, presenceTone, presenceDynamics;
+    LinearSmoother presenceAttack, presenceMask, presenceGuard, presenceHarmonic;
+    std::array<LinearSmoother, radiancefx::Presence::responseCount> presenceResponseCoefficients;
+    float lastPresenceResponse = 0.0f;
+    std::atomic<bool> presenceDisplayEnabled { false };
+    radiancefx::excitedisplay::PresenceCapture presenceDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Presence::coefficientCount> presenceCoefficients;
+    std::array<LinearSmoother, radiancefx::Presence::count> presenceModeWeights;
+    radiancefx::Spectral spectral;
+    LinearSmoother spectralLevel, spectralResponseCoefficient;
+    LinearSmoother spectralTilt, spectralFocusPosition, spectralWidth, spectralRange;
+    LinearSmoother spectralLift, spectralCut, spectralAttack;
+    float lastSpectralFocus = 0.0f;
+    std::atomic<bool> spectralDisplayEnabled { false };
+    radiancefx::excitedisplay::SpectralCapture spectralDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Spectral::count> spectralModeWeights;
+    float lastSpectralResponse = 0.0f;
+    radiancefx::Transient transient;
+    LinearSmoother transientAttack, transientSustain;
+    LinearSmoother transientSensitivity, transientAttackTime, transientSustainTime, transientSoftness;
+    LinearSmoother transientDetectorCoefficient, transientDecayTime, transientBodyWeight;
+    float lastTransientDetectorFrequency = 0.0f;
+    std::atomic<bool> transientDisplayEnabled { false };
+    radiancefx::transientdisplay::Capture transientDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Transient::count> transientModeWeights;
+    radiancefx::Stereo stereo;
+    LinearSmoother stereoWidth, stereoTuning;
+    LinearSmoother stereoLowCutCoefficient, stereoGuard, stereoResponseCoefficient;
+    LinearSmoother stereoFocusQ, stereoDiffusion, stereoSpread, stereoTarget;
+    float lastStereoLowCut = 0.0f, lastStereoResponse = 0.0f;
+    std::atomic<bool> stereoDisplayEnabled { false };
+    radiancefx::stereodisplay::Capture stereoDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Stereo::count> stereoModeWeights;
+    float lastStereoFrequency = 0.0f;
+    radiancefx::Phase phaseFx;
+    LinearSmoother phaseLevel, phaseTuning, phaseDamping, phaseStages, phaseColour, phaseOffset, phaseSpread;
+    std::array<LinearSmoother, radiancefx::Phase::count> phaseModeWeights;
+    float lastPhaseFrequency = 0.0f;
+    std::atomic<bool> phaseDisplayEnabled { false };
+    std::atomic<std::uint32_t> phaseDisplayGeneration { 0 };
+    std::array<std::atomic<float>, 8> phaseDisplayValues {};
+    radiancefx::Maximize maximizer;
+    LinearSmoother maximizeLevel, maximizeDrive, maximizeCeiling;
+    LinearSmoother maximizeReleaseCoefficient, maximizeHoldSamples, maximizeKnee, maximizeDensity;
+    LinearSmoother maximizeResponse, maximizeAdapt, maximizeClipMix;
+    float lastMaximizeRelease = 0.0f;
+    std::atomic<bool> maximizeDisplayEnabled { false };
+    radiancefx::maximizedisplay::Capture maximizeDisplayCapture;
+    std::array<LinearSmoother, radiancefx::Maximize::count> maximizeModeWeights;
+    float lastMaximizeAmount = 0.0f, lastMaximizeCeiling = 0.0f;
+    // Remember the effective (including sequencer modulation) frequency so
+    // expensive coefficient calculations run only when it actually changes.
+    float lastExciteFocus = 0.0f, lastBassFrequency = 0.0f;
+    float lastAirFrequency = 0.0f, lastWarmthFrequency = 0.0f, lastPresenceFrequency = 0.0f;
+    float exciteDcPole = 0.0f, exciteTonePole = 0.0f;
+
+    mutable juce::CriticalSection savedParameterStateLock;
+    juce::ValueTree savedParameterState;
+    juce::ValueTree factoryParameterState;
+    juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RadianceAudioProcessor)
+};

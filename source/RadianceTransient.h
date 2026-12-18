@@ -1,0 +1,274 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+
+namespace radiancefx
+{
+// Stereo-linked transient shaping. Positive/negative Attack and Sustain
+// amounts independently increase or reduce the detected portions of a sound.
+// Only the selected detector runs, except during a mode crossfade.
+class Transient
+{
+public:
+    enum Mode { classic, punch, tail, snap, body, count };
+    using Weights = std::array<float, count>;
+    struct Settings
+    {
+        float sensitivity = 0.5f, attackTime = 22.0f, sustainTime = 45.0f, softness = 0.0f;
+        float detectorCoefficient = 0.0f, decayTime = 180.0f, bodyWeight = 0.5f;
+    };
+    static float frequencyCoefficient(float hz, double sampleRate) noexcept
+    {
+        const double sr = std::max(1.0, sampleRate);
+        return static_cast<float>(-std::expm1(-6.283185307179586
+            * std::min(static_cast<double>(std::clamp(hz, 150.0f, 4000.0f)), sr * 0.25) / sr));
+    }
+
+    void prepare(double sampleRate) noexcept
+    {
+        const double sr = std::max(1.0, sampleRate);
+        const auto step = [sr](double seconds) noexcept
+        { return static_cast<float>(-std::expm1(-1.0 / (sr * seconds))); };
+        const auto decay = [sr](double seconds) noexcept
+        { return static_cast<float>(std::exp(-1.0 / (sr * seconds))); };
+        const auto hold = [sr](double seconds) noexcept
+        { return std::max(1, static_cast<int>(std::round(sr * seconds))); };
+        // Peak hold rejects waveform-cycle ripple, particularly on bass.
+        // The two-stage mask ramp softens sharp gain changes on attacks.
+        tuning[classic] = { decay(0.016), step(0.022), step(0.045), step(0.0010), step(0.006), step(0.00085), hold(0.018) };
+        tuning[punch] = { decay(0.026), step(0.048), step(0.085), step(0.0014), step(0.010), step(0.0010), hold(0.022) };
+        tuning[tail] = { decay(0.018), step(0.029), step(0.055), step(0.0012), step(0.0075), step(0.0009), hold(0.020) };
+        // Snap emphasises high-mid onsets; Body uses a longer body tracker
+        // and a decay mask to favour sustained rather than falling material.
+        tuning[snap] = { decay(0.015), step(0.016), step(0.040), step(0.0012), step(0.006), step(0.0010), hold(0.018) };
+        tuning[body] = { decay(0.020), step(0.035), step(0.075), step(0.0014), step(0.009), step(0.0010), hold(0.020) };
+        programmeHoldSamples = hold(0.350);
+        programmeDecay = decay(0.600);
+        reserveAttack = step(0.012);
+        reserveRelease = step(0.100);
+        reserveSmooth = step(0.012);
+        tailMaskStep = step(0.006);
+        tailDecay = decay(0.180);
+        lowStep = frequencyCoefficient(650.0f, sr);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        detectors = {};
+        lowL = lowR = snapLowL = snapLowR = 0.0f;
+        headroomPeak = 0.0f;
+        reserve = smoothedReserve = 1.0f;
+        programmeHoldRemaining = 0;
+    }
+
+    void process(float& left, float& right, bool stereo, float attack,
+                 float sustain, const Settings& controls, const Weights& weights) noexcept
+    {
+        const float peak = stereo ? std::max(std::abs(left), std::abs(right)) : std::abs(left);
+        // Scale existing, sample-rate-specific coefficients without any
+        // per-sample transcendental calculations. The original minimum
+        // rounded gain-envelope times and peak holds are never shortened.
+        const float attackScale = 22.0f / controls.attackTime;
+        const float sustainScale = 45.0f / controls.sustainTime;
+        const float softnessScale = 1.0f / (1.0f + 4.0f * controls.softness);
+        const float sens = controls.sensitivity - 0.5f;
+        const float detectorStep = controls.detectorCoefficient > 0.0f ? controls.detectorCoefficient : lowStep;
+        const float historyDecay = controls.decayTime == 180.0f ? tailDecay
+            : 1.0f - (1.0f - tailDecay) * (180.0f / controls.decayTime);
+        float delta = 0.0f;
+        float maxBoost = 0.0f;
+        // Long linked programme peak history is shared by all modes. Its
+        // slow reserve never derives a gain correction from an audio sample.
+        trackPeak(peak, headroomPeak, programmeHoldRemaining, programmeHoldSamples, programmeDecay);
+
+        if (weights[classic] > 0.0f)
+        {
+            auto& d = detectors[classic];
+            const float a = d.advance(peak, tuning[classic], attackScale, sustainScale, softnessScale, sens);
+            const float attackGain = attackDepth(attack, 3.2f);
+            const float sustainGain = sustainDepth(sustain, 2.5f);
+            maxBoost += weights[classic] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[classic] * (attackGain * a
+                + sustainGain * (1.0f - a));
+        }
+        else
+        {
+            detectors[classic] = {};
+        }
+
+        if (weights[punch] > 0.0f)
+        {
+            // A low-mid-weighted detector favours kick, bass, and drum body.
+            // A broadband contribution preserves sensitivity to brighter sounds.
+            lowL += detectorStep * (left - lowL);
+            float lowPeak = std::abs(lowL);
+            if (stereo)
+            {
+                lowR += detectorStep * (right - lowR);
+                lowPeak = std::max(lowPeak, std::abs(lowR));
+            }
+            auto& d = detectors[punch];
+            const float a = d.advance(0.80f * lowPeak + 0.20f * peak, tuning[punch], attackScale, sustainScale, softnessScale, sens);
+            const float attackGain = attackDepth(attack, 4.2f);
+            const float sustainGain = sustainDepth(sustain, 2.2f);
+            maxBoost += weights[punch] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[punch] * (attackGain * a
+                + sustainGain * (1.0f - a));
+        }
+        else
+        {
+            detectors[punch] = {};
+            lowL = lowR = 0.0f;
+        }
+
+        if (weights[tail] > 0.0f)
+        {
+            auto& d = detectors[tail];
+            const float a = d.advance(peak, tuning[tail], attackScale, sustainScale, softnessScale, sens);
+            // A slower peak history identifies the decay of the sound, so
+            // the sustain control favours actual tails instead of only body.
+            d.history = std::max(d.peak, d.history * historyDecay);
+            const float decay = std::clamp(2.0f * (d.history - d.peak)
+                / (d.history + 0.0000001f), 0.0f, 1.0f);
+            d.tailMask += tailMaskStep * (decay - d.tailMask);
+            const float hold = (1.0f - a) * (0.30f + 0.70f * d.tailMask);
+            const float attackGain = attackDepth(attack, 2.8f);
+            const float sustainGain = sustainDepth(sustain, 3.5f);
+            maxBoost += weights[tail] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[tail] * (attackGain * a
+                + sustainGain * hold);
+        }
+        else
+        {
+            detectors[tail] = {};
+        }
+
+        if (weights[snap] > 0.0f)
+        {
+            // High-mid detector with a small broadband contribution. The
+            // gain envelope still shapes the linked broadband signal.
+            snapLowL += detectorStep * (left - snapLowL);
+            float highPeak = std::abs(left - snapLowL);
+            if (stereo)
+            {
+                snapLowR += detectorStep * (right - snapLowR);
+                highPeak = std::max(highPeak, std::abs(right - snapLowR));
+            }
+            auto& d = detectors[snap];
+            const float a = d.advance(0.82f * highPeak + 0.18f * peak, tuning[snap],
+                attackScale, sustainScale, softnessScale, sens);
+            const float attackGain = attackDepth(attack, 4.5f);
+            const float sustainGain = sustainDepth(sustain, 2.6f);
+            maxBoost += weights[snap] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[snap] * (attackGain * a + sustainGain * (1.0f - a));
+        }
+        else
+        {
+            detectors[snap] = {};
+            snapLowL = snapLowR = 0.0f;
+        }
+
+        if (weights[body] > 0.0f)
+        {
+            auto& d = detectors[body];
+            const float a = d.advance(peak, tuning[body], attackScale, sustainScale, softnessScale, sens);
+            d.history = std::max(d.peak, d.history * tailDecay);
+            const float falling = std::clamp(2.0f * (d.history - d.peak)
+                / (d.history + 0.0000001f), 0.0f, 1.0f);
+            d.tailMask += tailMaskStep * (falling - d.tailMask);
+            const float reject = 0.95f * controls.bodyWeight;
+            const float plateau = (1.0f - a) * (1.0f - reject * d.tailMask);
+            const float attackGain = attackDepth(attack, 3.4f);
+            const float sustainGain = sustainDepth(sustain, 3.8f);
+            maxBoost += weights[body] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[body] * (attackGain * a + sustainGain * plateau);
+        }
+        else detectors[body] = {};
+
+        float gain = std::max(0.06f, 1.0f + delta);
+        // A slow programme-level reserve protects headroom without applying a
+        // waveshaping curve to the instantaneous audio peak. The reserve
+        // scales the entire shaped signal, preserving the attack/tail contrast.
+        const float targetReserve = std::clamp((headroomPeak - 0.12f) / 0.58f, 0.0f, 1.0f);
+        reserve += (targetReserve > reserve ? reserveAttack : reserveRelease) * (targetReserve - reserve);
+        smoothedReserve += reserveSmooth * (reserve - smoothedReserve);
+        if (maxBoost > 0.0f)
+            gain /= 1.0f + maxBoost * smoothedReserve;
+        left *= gain;
+        if (stereo)
+            right *= gain;
+    }
+
+    // Preserve the original standalone entry point at neutral defaults.
+    void process(float& left, float& right, bool stereo, float attack,
+                 float sustain, const Weights& weights) noexcept
+    {
+        process(left, right, stereo, attack, sustain, Settings {}, weights);
+    }
+
+private:
+    struct Tuning
+    {
+        float peakDecay, bodyAttack, bodyRelease, maskAttack, maskRelease, finalSmooth;
+        int peakHoldSamples;
+    };
+
+    static void trackPeak(float magnitude, float& peak, int& remaining,
+                          int holdSamples, float decay) noexcept
+    {
+        if (magnitude >= peak)
+        {
+            peak = magnitude;
+            remaining = holdSamples;
+        }
+        else if (remaining > 0)
+        {
+            --remaining;
+        }
+        else
+        {
+            peak = std::max(magnitude, peak * decay);
+        }
+    }
+
+    struct Detector
+    {
+        float peak = 0.0f, body = 0.0f, mask = 0.0f, smoothMask = 0.0f;
+        float history = 0.0f, tailMask = 0.0f;
+        int peakHoldRemaining = 0;
+
+        float advance(float magnitude, const Tuning& c, float attackScale, float sustainScale,
+                      float softnessScale, float sensitivity) noexcept
+        {
+            trackPeak(magnitude, peak, peakHoldRemaining, c.peakHoldSamples, c.peakDecay);
+            body += (peak > body ? c.bodyAttack * attackScale : c.bodyRelease * sustainScale) * (peak - body);
+            // A relative, threshold-free detector works similarly on quiet
+            // and loud material. The deadband rejects ordinary waveform ripple.
+            const float onset = std::clamp((1.75f + 1.10f * sensitivity) * (peak - body)
+                / (peak + 0.0000001f) - (0.18f - 0.08f * sensitivity), 0.0f, 1.0f);
+            const float target = onset * onset * (3.0f - 2.0f * onset);
+            mask += (target > mask ? c.maskAttack : c.maskRelease * std::min(1.0f, attackScale))
+                * softnessScale * (target - mask);
+            smoothMask += c.finalSmooth * softnessScale * (mask - smoothMask);
+            return smoothMask;
+        }
+    };
+
+    static float attackDepth(float value, float boost) noexcept
+    { return value * (value >= 0.0f ? boost : 0.94f); }
+
+    static float sustainDepth(float value, float boost) noexcept
+    { return value * (value >= 0.0f ? boost : 0.94f); }
+
+    std::array<Tuning, count> tuning {};
+    std::array<Detector, count> detectors {};
+    float lowStep = 0.0f, tailDecay = 0.0f, tailMaskStep = 0.0f;
+    float lowL = 0.0f, lowR = 0.0f, snapLowL = 0.0f, snapLowR = 0.0f, headroomPeak = 0.0f, programmeDecay = 0.0f;
+    float reserve = 1.0f, smoothedReserve = 1.0f;
+    float reserveAttack = 0.0f, reserveRelease = 0.0f, reserveSmooth = 0.0f;
+    int programmeHoldSamples = 1, programmeHoldRemaining = 0;
+};
+}
