@@ -40,13 +40,7 @@ RadianceAudioProcessor::RadianceAudioProcessor()
     factoryParameterState = parameters.copyState();
     setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
-    themeSettings = getSettingsDirectory();
-    if (themeSettings.createDirectory().failed() || !themeSettings.hasWriteAccess())
-        themeSettings = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
-            .getChildFile("Settings");
-    themeSettings.createDirectory();
-    templateTheme::readTheme(themeSettings.getChildFile("Theme.xml"), componentColours);
+    (void) sharedTheme();
     initialiseInterfaceState();
     setSavedParameterState(parameters.copyState());
     getPresetsDirectory().createDirectory();
@@ -62,6 +56,20 @@ RadianceAudioProcessor::~RadianceAudioProcessor()
     stopTimer();
 }
 
+
+templateTheme::SharedThemeStore& RadianceAudioProcessor::sharedTheme()
+{
+    static templateTheme::SharedThemeStore theme([] {
+        auto directory = getSettingsDirectory();
+        if (directory.createDirectory().failed() || !directory.hasWriteAccess())
+            directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
+                .getChildFile("Settings");
+        directory.createDirectory();
+        return directory;
+    }());
+    return theme;
+}
 
 void RadianceAudioProcessor::initialiseInterfaceState()
 {
@@ -88,7 +96,8 @@ void RadianceAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
     // Presets never carry instance-only UI state, even if externally edited.
     state.removeProperty("instanceZoom", nullptr);
-
+    state.removeProperty("instanceEffectPage", nullptr);
+    state.removeProperty("instanceKickEnhancePage", nullptr);
 }
 
 namespace
@@ -476,6 +485,7 @@ juce::Result RadianceAudioProcessor::savePresetToFile(
         return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
+    stripInstanceProperties(state);
     const auto xml = state.createXml();
     if (xml == nullptr)
         return juce::Result::fail("The plugin state could not be encoded.");
@@ -499,6 +509,9 @@ juce::Result RadianceAudioProcessor::completeCompatibleState(juce::ValueTree& st
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 23) return 121;
+            if (schema == 22) return 115;
+            if (schema == 21) return 109;
             if (schema == 20) return 102;
             if (schema == 19) return 95;
             if (schema == 18) return 88;
@@ -649,6 +662,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APB>(juce::ParameterID("stereoEnabled", 1), "Stereo Enabled", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID("phaseEnabled", 1), "Phase Enabled", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID("maximizeEnabled", 1), "Maximize Enabled", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("kickEnabled", 1), "Kick Enabled", false));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteAmount", 1), "Excite Amount",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
     auto focusRange = juce::NormalisableRange<float>(800.0f, 10000.0f, 1.0f);
@@ -887,6 +901,47 @@ RadianceAudioProcessor::createParameterLayout()
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 75.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeClipMix", 1), "Maximize Clip Blend",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
+    auto kickFrequencyRange = juce::NormalisableRange<float>(25.0f, 150.0f, 0.1f);
+    kickFrequencyRange.setSkewForCentre(55.0f);
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickFrequency", 1), "Kick Frequency",
+        kickFrequencyRange, 55.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickSub", 1), "Kick Sub",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickTail", 1), "Kick Tail",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickDeboom", 1), "Kick DeBoom",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickThump", 1), "Kick Thump",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickClick", 1), "Kick Click",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickLowCut", 1), "Kick Low Cut",
+        juce::NormalisableRange<float>(0.0f, 120.0f, 1.0f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel("Hz")
+            .withStringFromValueFunction([](float value, int)
+            { return value <= 0.0f ? juce::String("OFF") : juce::String(value, 0); })));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickLow", 1), "Kick Low",
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickMid", 1), "Kick Mid",
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickAir", 1), "Kick Air",
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickDepth", 1), "Kick Depth",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickHeat", 1), "Kick Heat",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickPressure", 1), "Kick Pressure",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickComp", 1), "Kick Comp",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickPunch", 1), "Kick Punch",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickClip", 1), "Kick Clip",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickWidth", 1), "Kick Width",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("kickMix", 1), "Kick Mix",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::mix, 1), "Mix",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
@@ -1033,6 +1088,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     modulePower[7] = bind("stereoEnabled");
     modulePower[8] = bind("phaseEnabled");
     modulePower[9] = bind("maximizeEnabled");
+    modulePower[10] = bind("kickEnabled");
     raw.exciteAmount = bind("exciteAmount");
     raw.exciteFocus = bind("exciteFocus");
     raw.exciteMode = bind("exciteMode");
@@ -1128,6 +1184,24 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.maximizeResponse = bind("maximizeResponse");
     raw.maximizeAdapt = bind("maximizeAdapt");
     raw.maximizeClipMix = bind("maximizeClipMix");
+    raw.kickFrequency = bind("kickFrequency");
+    raw.kickSub = bind("kickSub");
+    raw.kickTail = bind("kickTail");
+    raw.kickDeboom = bind("kickDeboom");
+    raw.kickThump = bind("kickThump");
+    raw.kickClick = bind("kickClick");
+    raw.kickLowCut = bind("kickLowCut");
+    raw.kickLow = bind("kickLow");
+    raw.kickMid = bind("kickMid");
+    raw.kickAir = bind("kickAir");
+    raw.kickDepth = bind("kickDepth");
+    raw.kickHeat = bind("kickHeat");
+    raw.kickPressure = bind("kickPressure");
+    raw.kickComp = bind("kickComp");
+    raw.kickPunch = bind("kickPunch");
+    raw.kickClip = bind("kickClip");
+    raw.kickWidth = bind("kickWidth");
+    raw.kickMix = bind("kickMix");
     raw.mix = bind(ParameterIds::mix);
     raw.output = bind(ParameterIds::output);
     raw.bypass = bind(ParameterIds::bypass);
@@ -1531,6 +1605,36 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         static_cast<int>(std::lround(load(raw.phaseMode))));
     for (std::size_t i = 0; i < phaseModeWeights.size(); ++i)
         resetSmoother(phaseModeWeights[i], static_cast<int>(i) == phaseMode ? 1.0f : 0.0f);
+    kick.prepare(currentSampleRate);
+    resetSmoother(kickFrequency, load(raw.kickFrequency));
+    resetSmoother(kickSub, load(raw.kickSub) * 0.01f);
+    resetSmoother(kickTail, load(raw.kickTail) * 0.01f);
+    resetSmoother(kickDeboom, load(raw.kickDeboom) * 0.01f);
+    resetSmoother(kickThump, load(raw.kickThump) * 0.01f);
+    resetSmoother(kickClick, load(raw.kickClick) * 0.01f);
+    resetSmoother(kickBlend, load(modulePower[10]) >= 0.5f
+        && (load(raw.kickSub) != 0.0f || load(raw.kickTail) != 0.0f || load(raw.kickDeboom) != 0.0f
+            || load(raw.kickThump) != 0.0f || load(raw.kickClick) != 0.0f) ? 1.0f : 0.0f);
+    kickTone.prepare(currentSampleRate);
+    resetSmoother(kickToneFrequency, load(raw.kickFrequency));
+    resetSmoother(kickLowCut, load(raw.kickLowCut));
+    resetSmoother(kickLow, radiancefx::KickTone::gainDelta(load(raw.kickLow)));
+    resetSmoother(kickMid, radiancefx::KickTone::gainDelta(load(raw.kickMid)));
+    resetSmoother(kickAir, radiancefx::KickTone::gainDelta(load(raw.kickAir)));
+    resetSmoother(kickDepth, load(raw.kickDepth) * 0.01f);
+    resetSmoother(kickHeat, load(raw.kickHeat) * 0.01f);
+    resetSmoother(kickToneBlend, load(modulePower[10]) >= 0.5f
+        && (load(raw.kickLowCut) != 0.0f || load(raw.kickLow) != 0.0f || load(raw.kickMid) != 0.0f
+            || load(raw.kickAir) != 0.0f || load(raw.kickDepth) != 0.0f || load(raw.kickHeat) != 0.0f) ? 1.0f : 0.0f);
+    kickEnhance.prepare(currentSampleRate);
+    resetSmoother(kickPressure, load(raw.kickPressure) * 0.01f);
+    resetSmoother(kickComp, load(raw.kickComp) * 0.01f);
+    resetSmoother(kickPunch, load(raw.kickPunch) * 0.01f);
+    resetSmoother(kickClip, load(raw.kickClip) * 0.01f);
+    resetSmoother(kickWidth, load(raw.kickWidth) * 0.01f);
+    resetSmoother(kickMix, load(raw.kickMix) * 0.01f);
+    resetSmoother(kickEnhanceBlend, load(modulePower[10]) >= 0.5f
+        && (load(raw.kickPressure) != 0.0f || load(raw.kickComp) != 0.0f || load(raw.kickPunch) != 0.0f || load(raw.kickClip) != 0.0f || load(raw.kickWidth) != 0.0f) ? 1.0f : 0.0f);
     maximizer.prepare(currentSampleRate);
     lastMaximizeAmount = juce::jlimit(0.0f, 1.0f, load(raw.maximizeAmount) * 0.01f);
     lastMaximizeCeiling = load(raw.maximizeCeiling);
@@ -2059,6 +2163,63 @@ void RadianceAudioProcessor::processBlock(
         * static_cast<float>(currentSampleRate * 0.001));
     phaseSpread.setTargetValue(juce::jlimit(0.0f, 1.0f,
         sequenced(radiancefx::sequencer::phaseSpreadTargetChoice, raw.phaseSpread) * 0.01f));
+    const float kickFrequencyTarget = juce::jlimit(25.0f, 150.0f,
+        sequenced(radiancefx::sequencer::kickFrequencyTargetChoice, raw.kickFrequency));
+    kickFrequency.setTargetValue(kickFrequencyTarget);
+    kickToneFrequency.setTargetValue(kickFrequencyTarget);
+    const float kickSubTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickSubTargetChoice, raw.kickSub) * 0.01f);
+    kickSub.setTargetValue(kickSubTarget);
+    const float kickTailTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickTailTargetChoice, raw.kickTail) * 0.01f);
+    kickTail.setTargetValue(kickTailTarget);
+    const float kickDeboomTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickDeboomTargetChoice, raw.kickDeboom) * 0.01f);
+    kickDeboom.setTargetValue(kickDeboomTarget);
+    const float kickThumpTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickThumpTargetChoice, raw.kickThump) * 0.01f);
+    kickThump.setTargetValue(kickThumpTarget);
+    const float kickClickTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickClickTargetChoice, raw.kickClick) * 0.01f);
+    kickClick.setTargetValue(kickClickTarget);
+    kickBlend.setTargetValue(load(modulePower[10]) >= 0.5f
+        && (kickSubTarget != 0.0f || kickTailTarget != 0.0f || kickDeboomTarget != 0.0f
+            || kickThumpTarget != 0.0f || kickClickTarget != 0.0f) ? 1.0f : 0.0f);
+    const float kickLowCutTarget = juce::jlimit(0.0f, 120.0f, sequenced(radiancefx::sequencer::kickLowCutTargetChoice, raw.kickLowCut));
+    kickLowCut.setTargetValue(kickLowCutTarget);
+    const float kickLowTarget = radiancefx::KickTone::gainDelta(sequenced(radiancefx::sequencer::kickLowTargetChoice, raw.kickLow));
+    kickLow.setTargetValue(kickLowTarget);
+    const float kickMidTarget = radiancefx::KickTone::gainDelta(sequenced(radiancefx::sequencer::kickMidTargetChoice, raw.kickMid));
+    kickMid.setTargetValue(kickMidTarget);
+    const float kickAirTarget = radiancefx::KickTone::gainDelta(sequenced(radiancefx::sequencer::kickAirTargetChoice, raw.kickAir));
+    kickAir.setTargetValue(kickAirTarget);
+    const float kickDepthTarget = juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::kickDepthTargetChoice, raw.kickDepth) * 0.01f);
+    kickDepth.setTargetValue(kickDepthTarget);
+    const float kickHeatTarget = juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::kickHeatTargetChoice, raw.kickHeat) * 0.01f);
+    kickHeat.setTargetValue(kickHeatTarget);
+    kickToneBlend.setTargetValue(load(modulePower[10]) >= 0.5f
+        && (kickLowCutTarget != 0.0f || kickLowTarget != 0.0f || kickMidTarget != 0.0f
+            || kickAirTarget != 0.0f || kickDepthTarget != 0.0f || kickHeatTarget != 0.0f) ? 1.0f : 0.0f);
+    const float kickPressureTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickPressureTargetChoice, raw.kickPressure) * 0.01f);
+    kickPressure.setTargetValue(kickPressureTarget);
+    const float kickCompTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickCompTargetChoice, raw.kickComp) * 0.01f);
+    kickComp.setTargetValue(kickCompTarget);
+    const float kickPunchTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickPunchTargetChoice, raw.kickPunch) * 0.01f);
+    kickPunch.setTargetValue(kickPunchTarget);
+    const float kickClipTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickClipTargetChoice, raw.kickClip) * 0.01f);
+    kickClip.setTargetValue(kickClipTarget);
+    const float kickWidthTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickWidthTargetChoice, raw.kickWidth) * 0.01f);
+    kickWidth.setTargetValue(kickWidthTarget);
+    const float kickMixTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::kickMixTargetChoice, raw.kickMix) * 0.01f);
+    kickMix.setTargetValue(kickMixTarget);
+    kickEnhanceBlend.setTargetValue(load(modulePower[10]) >= 0.5f
+        && (kickPressureTarget != 0.0f || kickCompTarget != 0.0f || kickPunchTarget != 0.0f || kickClipTarget != 0.0f || kickWidthTarget != 0.0f) ? 1.0f : 0.0f);
     const float maximizeTargetAmount = juce::jlimit(0.0f, 1.0f,
         sequenced(radiancefx::sequencer::maximizeAmountTargetChoice, raw.maximizeAmount) * 0.01f);
     maximizeLevel.setTargetValue(load(modulePower[9]) >= 0.5f && maximizeTargetAmount > 0.0f
@@ -2164,6 +2325,44 @@ void RadianceAudioProcessor::processBlock(
         && (activeChannels > 1 || active(phaseModeWeights[radiancefx::Phase::rotation])
             || active(phaseModeWeights[radiancefx::Phase::contour])
             || active(phaseModeWeights[radiancefx::Phase::dispersion]));
+    const bool kickActive = active(kickBlend);
+    const bool kickToneActive = active(kickToneBlend);
+    const bool kickEnhanceActive = active(kickEnhanceBlend);
+    const bool anyKickActive = kickActive || kickToneActive || kickEnhanceActive;
+    bool captureKick = kickDisplayCapture.beginBlock(
+        kickDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        radiancefx::excitedisplay::bassWindowLength(currentSampleRate));
+    if (!kickActive)
+    {
+        kickBlend.skip(sampleCount);
+        kickFrequency.skip(sampleCount);
+        kickSub.skip(sampleCount);
+        kickTail.skip(sampleCount);
+        kickDeboom.skip(sampleCount);
+        kickThump.skip(sampleCount);
+        kickClick.skip(sampleCount);
+    }
+    if (!kickToneActive)
+    {
+        kickToneBlend.skip(sampleCount);
+        kickToneFrequency.skip(sampleCount);
+        kickLowCut.skip(sampleCount);
+        kickLow.skip(sampleCount);
+        kickMid.skip(sampleCount);
+        kickAir.skip(sampleCount);
+        kickDepth.skip(sampleCount);
+        kickHeat.skip(sampleCount);
+    }
+    if (!kickEnhanceActive)
+    {
+        kickEnhanceBlend.skip(sampleCount);
+        kickPressure.skip(sampleCount);
+        kickComp.skip(sampleCount);
+        kickPunch.skip(sampleCount);
+        kickClip.skip(sampleCount);
+        kickWidth.skip(sampleCount);
+    }
+    if (!anyKickActive) kickMix.skip(sampleCount);
     const bool maximizeActive = active(maximizeLevel);
     bool captureMaximize = maximizeDisplayCapture.beginBlock(
         maximizeDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
@@ -2319,6 +2518,57 @@ void RadianceAudioProcessor::processBlock(
 
         float effectInputL = dryL * gateGains[0];
         float effectInputR = dryR * gateGains[0];
+        const float kickInputL = effectInputL, kickInputR = effectInputR;
+        if (kickActive)
+        {
+            const float blend = kickBlend.getNextValue();
+            const radiancefx::Kick::Settings settings {
+                kickFrequency.getNextValue(), blend * kickSub.getNextValue(),
+                blend * kickTail.getNextValue(), blend * kickDeboom.getNextValue(),
+                blend * kickThump.getNextValue(), blend * kickClick.getNextValue()
+            };
+            if (blend > 0.000001f)
+                kick.process(effectInputL, effectInputR, right != nullptr, settings);
+        }
+        if (kickToneActive)
+        {
+            const float blend = kickToneBlend.getNextValue();
+            const radiancefx::KickTone::Settings settings {
+                kickToneFrequency.getNextValue(), kickLowCut.getNextValue(),
+                kickLow.getNextValue(), kickMid.getNextValue(), kickAir.getNextValue(),
+                kickDepth.getNextValue(), kickHeat.getNextValue()
+            };
+            if (blend > 0.000001f)
+            {
+                float toneL = effectInputL, toneR = effectInputR;
+                kickTone.process(toneL, toneR, right != nullptr, settings);
+                effectInputL += blend * (toneL - effectInputL);
+                effectInputR += blend * (toneR - effectInputR);
+            }
+        }
+        if (kickEnhanceActive)
+        {
+            const float blend = kickEnhanceBlend.getNextValue();
+            const radiancefx::KickEnhance::Settings settings {
+                kickPressure.getNextValue(), kickComp.getNextValue(), kickPunch.getNextValue(),
+                kickClip.getNextValue(), kickWidth.getNextValue()
+            };
+            if (blend > 0.000001f)
+            {
+                float enhanceL = effectInputL, enhanceR = effectInputR;
+                kickEnhance.process(enhanceL, enhanceR, right != nullptr, settings);
+                effectInputL = radiancefx::KickEnhance::mix(effectInputL, enhanceL, blend);
+                effectInputR = radiancefx::KickEnhance::mix(effectInputR, enhanceR, blend);
+            }
+        }
+        if (anyKickActive)
+        {
+            const float mix = kickMix.getNextValue();
+            effectInputL = radiancefx::KickEnhance::mix(kickInputL, effectInputL, mix);
+            effectInputR = radiancefx::KickEnhance::mix(kickInputR, effectInputR, mix);
+        }
+        if (captureKick)
+            captureKick = kickDisplayCapture.push(kickInputL, kickInputR, effectInputL, effectInputR);
         // EXCITE is active only when its independent LED and amount allow it.
         // A 20 ms gain ramp keeps enable/disable and automation transitions smooth.
         float wetL = effectInputL;
@@ -2578,6 +2828,12 @@ void RadianceAudioProcessor::processBlock(
         stereo.reset();
     if (phaseActive && !active(phaseLevel))
         phaseFx.reset();
+    if (kickActive && !active(kickBlend))
+        kick.reset();
+    if (kickToneActive && !active(kickToneBlend))
+        kickTone.reset();
+    if (kickEnhanceActive && !active(kickEnhanceBlend))
+        kickEnhance.reset();
     if (maximizeActive && !active(maximizeLevel))
         maximizer.reset();
 
@@ -2589,6 +2845,8 @@ void RadianceAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
+    state.setProperty("instanceEffectPage", getInstanceEffectPage(), nullptr);
+    state.setProperty("instanceKickEnhancePage", getInstanceKickEnhancePage() ? 1 : 0, nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -2600,13 +2858,24 @@ void RadianceAudioProcessor::setStateInformation(const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName("RadianceParameters"))
         return;
     auto state = juce::ValueTree::fromXml(*xml);
+    // The compatibility helper intentionally reconstructs the parameter tree.
+    // Capture navigation separately and do not inject it into APVTS/presets.
+    double effectPage = getInstanceEffectPage();
+    double enhancePage = getInstanceKickEnhancePage() ? 1.0 : 0.0;
+    const bool validEffectPage = dca::presetState::number(state.getProperty("instanceEffectPage"), effectPage)
+        && std::floor(effectPage) == effectPage && effectPage >= 0.0
+        && effectPage < static_cast<double>(modulePower.size());
+    const bool validEnhancePage = dca::presetState::number(state.getProperty("instanceKickEnhancePage"), enhancePage)
+        && (enhancePage == 0.0 || enhancePage == 1.0);
     if (completeCompatibleState(state, true).failed())
         return;
     if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(state);
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
-    state.removeProperty("instanceZoom", nullptr);
+    if (validEffectPage) setInstanceEffectPage(static_cast<int>(effectPage));
+    if (validEnhancePage) setInstanceKickEnhancePage(enhancePage == 1.0);
+    stripInstanceProperties(state);
     setSavedParameterState(state);
     parameters.replaceState(state);
     for (int bank = 0; bank < radiancefx::sequencer::bankCount; ++bank)

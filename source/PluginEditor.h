@@ -283,6 +283,8 @@ private:
     public:
         explicit EngineSpectrumView(RadianceAudioProcessor&);
         void refresh();
+        std::optional<float> findKickFrequency() const noexcept;
+        double getCaptureTimeMs() const noexcept { return lastSpectrumTimeMs; }
         void paint(juce::Graphics&) override;
         void visibilityChanged() override;
     private:
@@ -302,12 +304,41 @@ private:
     using WarmthSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::warmthCapacity, 3>;
     using PresenceSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::presenceCapacity, 4>;
     using SpectralSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::spectralCapacity, 5>;
+    using KickSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::bassCapacity, 6>;
     std::unique_ptr<ExciteSpectrumView> exciteSpectrum;
     std::unique_ptr<BassSpectrumView> bassSpectrum;
     std::unique_ptr<AirSpectrumView> airSpectrum;
     std::unique_ptr<WarmthSpectrumView> warmthSpectrum;
     std::unique_ptr<PresenceSpectrumView> presenceSpectrum;
     std::unique_ptr<SpectralSpectrumView> spectralSpectrum;
+    std::unique_ptr<KickSpectrumView> kickSpectrum;
+    Dial* kickFrequencyDial = nullptr;
+    Dial* kickSubDial = nullptr;
+    Dial* kickTailDial = nullptr;
+    Dial* kickDeboomDial = nullptr;
+    Dial* kickThumpDial = nullptr;
+    Dial* kickClickDial = nullptr;
+    Dial* kickLowCutDial = nullptr;
+    Dial* kickLowDial = nullptr;
+    Dial* kickMidDial = nullptr;
+    Dial* kickAirDial = nullptr;
+    Dial* kickDepthDial = nullptr;
+    Dial* kickHeatDial = nullptr;
+    Dial* kickPressureDial = nullptr;
+    Dial* kickCompDial = nullptr;
+    Dial* kickPunchDial = nullptr;
+    Dial* kickClipDial = nullptr;
+    Dial* kickWidthDial = nullptr;
+    Dial* kickMixDial = nullptr;
+    bool kickEnhancePage = false;
+    juce::ToggleButton kickPageButton { "ENHANCE" };
+    juce::ToggleButton kickFindButton { "FIND" };
+    juce::Label kickPageLabel, kickToneLabel, kickNoteLabel;
+    double kickFindDeadline = 0.0, kickFindLastFrame = -1.0, kickFindCandidateTime = 0.0;
+    float kickFindCandidate = 0.0f;
+    float kickLastDisplayFrequency = -1.0f;
+    void refreshKickFind();
+
     class TransientEnvelopeView final : public juce::Component
     {
     public:
@@ -484,7 +515,7 @@ private:
     juce::Image backgroundImage;
     juce::Label versionLabel;
     juce::Label logoHitArea;
-    static constexpr std::size_t moduleCount = 10;
+    static constexpr std::size_t moduleCount = 11;
     std::array<juce::ToggleButton, moduleCount> moduleSelectors;
     std::array<juce::ToggleButton, moduleCount> modulePowerButtons;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, moduleCount> modulePowerAttachments;
@@ -606,7 +637,7 @@ private:
     bool zoomReady = false, zoomMenuOpen = false, closingEditor = false;
     bool presetChooserActive = false;
     int observedEditorWidth = designWidth;
-    double observedThemeValue = 50.0;
+    std::uint64_t observedThemeRevision = 0;
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
     bool restoringLockedMix = false;

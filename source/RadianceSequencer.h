@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 109> targets
+inline constexpr std::array<TargetInfo, 127> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -179,7 +179,25 @@ inline constexpr std::array<TargetInfo, 109> targets
     { "maximizeDensity", "Maximize Density" },
     { "maximizeResponse", "Maximize Resp" },
     { "maximizeAdapt", "Maximize Adapt" },
-    { "maximizeClipMix", "Maximize Clip" }
+    { "maximizeClipMix", "Maximize Clip" },
+    { "kickFrequency", "Kick Freq" },
+    { "kickSub", "Kick Sub" },
+    { "kickTail", "Kick Tail" },
+    { "kickDeboom", "Kick Deboom" },
+    { "kickThump", "Kick Thump" },
+    { "kickClick", "Kick Click" },
+    { "kickLowCut", "Kick Low Cut" },
+    { "kickLow", "Kick Low" },
+    { "kickMid", "Kick Mid" },
+    { "kickAir", "Kick Air" },
+    { "kickDepth", "Kick Depth" },
+    { "kickHeat", "Kick Heat" },
+    { "kickPressure", "Kick Pressure" },
+    { "kickComp", "Kick Comp" },
+    { "kickPunch", "Kick Punch" },
+    { "kickClip", "Kick Clip" },
+    { "kickWidth", "Kick Width" },
+    { "kickMix", "Kick Mix" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -279,6 +297,24 @@ inline constexpr int maximizeDensityTargetChoice = 106;
 inline constexpr int maximizeResponseTargetChoice = 107;
 inline constexpr int maximizeAdaptTargetChoice = 108;
 inline constexpr int maximizeClipMixTargetChoice = 109;
+inline constexpr int kickFrequencyTargetChoice = 110;
+inline constexpr int kickSubTargetChoice = 111;
+inline constexpr int kickTailTargetChoice = 112;
+inline constexpr int kickDeboomTargetChoice = 113;
+inline constexpr int kickThumpTargetChoice = 114;
+inline constexpr int kickClickTargetChoice = 115;
+inline constexpr int kickLowCutTargetChoice = 116;
+inline constexpr int kickLowTargetChoice = 117;
+inline constexpr int kickMidTargetChoice = 118;
+inline constexpr int kickAirTargetChoice = 119;
+inline constexpr int kickDepthTargetChoice = 120;
+inline constexpr int kickHeatTargetChoice = 121;
+inline constexpr int kickPressureTargetChoice = 122;
+inline constexpr int kickCompTargetChoice = 123;
+inline constexpr int kickPunchTargetChoice = 124;
+inline constexpr int kickClipTargetChoice = 125;
+inline constexpr int kickWidthTargetChoice = 126;
+inline constexpr int kickMixTargetChoice = 127;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

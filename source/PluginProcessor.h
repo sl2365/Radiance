@@ -16,7 +16,10 @@
 #include "RadiancePhase.h"
 #include "RadianceMaximize.h"
 #include "RadianceMaximizeDisplay.h"
-#include "ThemePalette.h"
+#include "RadianceKick.h"
+#include "RadianceKickTone.h"
+#include "RadianceKickEnhance.h"
+#include "SharedThemeStore.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -44,7 +47,10 @@ public:
     // Internal power is an ordinary automatable parameter, not the VST3
     // host bypass flag. JUCE supplies the separate native bypass parameter.
     // Keep CC capture in both audio callbacks, including host bypass.
-    double getTailLengthSeconds() const override { return 0.0; }
+    // Allow hosts to flush the low-frequency resonance after the source
+    // stops. Two seconds covers the longest KICK decay at 25 Hz.
+    double getTailLengthSeconds() const override
+    { return load(modulePower[10]) >= 0.5f ? 2.0 : 0.0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -91,6 +97,10 @@ public:
     { maximizeDisplayEnabled.store(enabled, std::memory_order_relaxed); }
     bool readMaximizeDisplay(radiancefx::maximizedisplay::Frame& frame) noexcept
     { return maximizeDisplayCapture.read(frame); }
+    void setKickDisplayEnabled(bool enabled) noexcept
+    { kickDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readKickDisplay(radiancefx::excitedisplay::BassFrame& frame) noexcept
+    { return kickDisplayCapture.read(frame); }
     void setPhaseDisplayEnabled(bool enabled) noexcept
     { phaseDisplayEnabled.store(enabled, std::memory_order_relaxed); }
     bool readPhaseDisplay(std::array<float, 8>& values, std::uint32_t& generation) const noexcept
@@ -107,10 +117,20 @@ public:
     int getInstanceZoom() const noexcept { return instanceZoom.load(); }
     void setInstanceZoom(int value) noexcept { instanceZoom.store(juce::jlimit(75, 300, value)); }
     void saveDefaultZoom() const;
-    // Message-thread-only component palette, never serialized with host/preset state.
-    templateTheme::Palette& componentPalette() noexcept { return componentColours; }
-    juce::File& componentThemeFile() noexcept { return associatedThemeFile; }
-    const juce::File& componentThemeSettings() const noexcept { return themeSettings; }
+    // GUI navigation belongs to the processor instance, not the editor or theme.
+    int getInstanceEffectPage() const noexcept { return instanceEffectPage.load(); }
+    void setInstanceEffectPage(int value) noexcept
+    { instanceEffectPage.store(juce::jlimit(0, static_cast<int>(modulePower.size()) - 1, value)); }
+    bool getInstanceKickEnhancePage() const noexcept { return instanceKickEnhancePage.load(); }
+    void setInstanceKickEnhancePage(bool value) noexcept { instanceKickEnhancePage.store(value); }
+    // Global live theme, shared by every editor, independent of host/preset state.
+    templateTheme::Palette& componentPalette() noexcept { return sharedTheme().palette; }
+    juce::File& componentThemeFile() noexcept { return sharedTheme().association; }
+    const juce::File& componentThemeSettings() const noexcept { return sharedTheme().settings; }
+    void componentThemeChanged() { sharedTheme().changed(); }
+    void flushComponentTheme() { sharedTheme().flush(); }
+    void serviceComponentTheme(bool forcePoll=false) { sharedTheme().service(forcePoll); }
+    std::uint64_t componentThemeRevision() const noexcept { return sharedTheme().revision(); }
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
     static juce::Array<juce::File> listUserSequences();
@@ -152,14 +172,15 @@ public:
     void randomiseSequencerTargets(int bank);
     void removeSequencerTarget(int bank, int slot);
     juce::Colour sequencerColour(int bank) const noexcept
-    { return templateTheme::colour(componentColours, templateTheme::sequencerRole(bank)); }
+    { return templateTheme::colour(sharedTheme().palette, templateTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
 
 private:
-    templateTheme::Palette componentColours = templateTheme::factoryPalette();
-    juce::File associatedThemeFile, themeSettings;
+    static templateTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> instanceZoom { 100 };
+    std::atomic<int> instanceEffectPage { 0 };
+    std::atomic<bool> instanceKickEnhancePage { false };
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);
@@ -193,7 +214,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 21;
+    static constexpr int stateSchemaVersion = 24;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -295,6 +316,24 @@ private:
         std::atomic<float>* maximizeResponse = nullptr;
         std::atomic<float>* maximizeAdapt = nullptr;
         std::atomic<float>* maximizeClipMix = nullptr;
+        std::atomic<float>* kickFrequency = nullptr;
+        std::atomic<float>* kickSub = nullptr;
+        std::atomic<float>* kickTail = nullptr;
+        std::atomic<float>* kickDeboom = nullptr;
+        std::atomic<float>* kickThump = nullptr;
+        std::atomic<float>* kickClick = nullptr;
+        std::atomic<float>* kickLowCut = nullptr;
+        std::atomic<float>* kickLow = nullptr;
+        std::atomic<float>* kickMid = nullptr;
+        std::atomic<float>* kickAir = nullptr;
+        std::atomic<float>* kickDepth = nullptr;
+        std::atomic<float>* kickHeat = nullptr;
+        std::atomic<float>* kickPressure = nullptr;
+        std::atomic<float>* kickComp = nullptr;
+        std::atomic<float>* kickPunch = nullptr;
+        std::atomic<float>* kickClip = nullptr;
+        std::atomic<float>* kickWidth = nullptr;
+        std::atomic<float>* kickMix = nullptr;
         std::atomic<float>* mix = nullptr;
         std::atomic<float>* output = nullptr;
         std::atomic<float>* bypass = nullptr;
@@ -356,7 +395,7 @@ private:
         sequencerAnimatedNormalised {};
 
     double currentSampleRate = 44100.0;
-    std::array<std::atomic<float>*, 10> modulePower {};
+    std::array<std::atomic<float>*, 11> modulePower {};
     LinearSmoother mixValue;
     LinearSmoother outputGainValue;
     LinearSmoother bypassValue;
@@ -431,6 +470,14 @@ private:
     std::atomic<bool> phaseDisplayEnabled { false };
     std::atomic<std::uint32_t> phaseDisplayGeneration { 0 };
     std::array<std::atomic<float>, 8> phaseDisplayValues {};
+    radiancefx::Kick kick;
+    radiancefx::KickTone kickTone;
+    radiancefx::KickEnhance kickEnhance;
+    LinearSmoother kickEnhanceBlend, kickPressure, kickComp, kickPunch, kickClip, kickWidth, kickMix;
+    LinearSmoother kickToneBlend, kickToneFrequency, kickLowCut, kickLow, kickMid, kickAir, kickDepth, kickHeat;
+    LinearSmoother kickBlend, kickFrequency, kickSub, kickTail, kickDeboom, kickThump, kickClick;
+    std::atomic<bool> kickDisplayEnabled { false };
+    radiancefx::excitedisplay::BassCapture kickDisplayCapture;
     radiancefx::Maximize maximizer;
     LinearSmoother maximizeLevel, maximizeDrive, maximizeCeiling;
     LinearSmoother maximizeReleaseCoefficient, maximizeHoldSamples, maximizeKnee, maximizeDensity;

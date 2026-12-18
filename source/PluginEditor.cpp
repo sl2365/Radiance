@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "RadianceKickPitch.h"
 #include "RadiancePhasePlot.h"
 #include "ThemeBackdrop.h"
 #include "MidiLearnIcon.h"
@@ -104,7 +105,6 @@ juce::Path makeStarPath(juce::Rectangle<float> bounds)
 
 struct InterfaceSettings
 {
-    double themePercent = 50.0;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -136,10 +136,7 @@ InterfaceSettings loadInterfaceSettings()
             continue;
         const auto key = line.substring(0, separator).trim();
         const auto value = line.substring(separator + 1).trim();
-        if (key.equalsIgnoreCase("ThemePercent"))
-            settings.themePercent = juce::jlimit(0.0, 100.0,
-                                                  static_cast<double>(value.getFloatValue()));
-        else if (key.equalsIgnoreCase("SequencerOpen"))
+        if (key.equalsIgnoreCase("SequencerOpen"))
             settings.sequencerOpen = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
             settings.sequencerAnimate = value.getIntValue() != 0;
@@ -3263,7 +3260,7 @@ void RadianceAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (configuredColour.isNotEmpty())
         activeColour = templateTheme::ink(*this, juce::Colour::fromString(configuredColour));
 
-    // Only the ten engine selectors have embeddedStatusLed. Resolve their
+    // Only the engine selectors have embeddedStatusLed. Resolve their
     // on-colour directly so the radio, bypass and sequencer LEDs stay separate.
     if (statusLedOnly && static_cast<bool>(button.getProperties().getWithDefault("embeddedStatusLed", false)))
         activeColour = templateTheme::colour(getThemePalette(), templateTheme::enginePower);
@@ -3833,6 +3830,7 @@ void RadianceAudioProcessorEditor::setMidiLearnOpen(bool open)
 RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    processor.serviceComponentTheme(true);
     const auto storedSettings = loadInterfaceSettings();
     const auto presetsDirectory = RadianceAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
@@ -4130,6 +4128,66 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         dial->slider.updateText();
     }
+    kickFrequencyDial = addDial("kickFrequency", "FREQ", "Sets the tuned kick reinforcement frequency; FIND estimates it from incoming audio.");
+    kickSubDial = addDial("kickSub", "SUB", "Adds input-driven tuned low-frequency resonance.");
+    kickTailDial = addDial("kickTail", "TAIL", "Shortens the low-frequency decay or extends it with a tuned resonance.");
+    kickDeboomDial = addDial("kickDeboom", "DEBOOM", "Reduces low-mid boom, especially in the decay.");
+    kickThumpDial = addDial("kickThump", "THUMP", "Reinforces the low-frequency punch of the onset.");
+    kickClickDial = addDial("kickClick", "CLICK", "Emphasises the upper-frequency attack.");
+    for (auto* dial : { kickFrequencyDial, kickSubDial, kickTailDial, kickDeboomDial, kickThumpDial, kickClickDial })
+    {
+        const auto name = processor.parameters.getParameter(dial->parameterId)->getName(64);
+        dial->label.setName(name); dial->slider.setName(name);
+        const bool frequency = dial == kickFrequencyDial;
+        // Match the Sequencer SQ ATT/REL controls, including the 14px value box.
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 14);
+        dial->label.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        if (dial == kickTailDial) dial->slider.setCentreDetent(0.0, 2.0);
+        dial->slider.textFromValueFunction = [frequency](double value)
+        { return juce::String(value, 1) + (frequency ? "Hz" : "%"); };
+        dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        dial->slider.updateText();
+    }
+    kickLowCutDial = addDial("kickLowCut", "LO CUT", "Removes unwanted subsonic energy; OFF leaves the bottom end unchanged.");
+    kickLowDial = addDial("kickLow", "LOW", "Boosts or cuts the broad low-frequency shelf around 110 Hz.");
+    kickMidDial = addDial("kickMid", "MID", "Boosts or cuts the broad body band around 420 Hz.");
+    kickAirDial = addDial("kickAir", "AIR", "Boosts or cuts the high-frequency shelf around 3.5 kHz.");
+    kickDepthDial = addDial("kickDepth", "DEPTH", "Adds a tuned upper bass harmonic for audible body and small-speaker translation.");
+    kickHeatDial = addDial("kickHeat", "HEAT", "Adds rounded, level-compensated saturation and density.");
+    for (auto* dial : { kickLowCutDial, kickLowDial, kickMidDial, kickAirDial, kickDepthDial, kickHeatDial })
+    {
+        const auto name = processor.parameters.getParameter(dial->parameterId)->getName(64);
+        dial->label.setName(name); dial->slider.setName(name);
+        const bool lowCut = dial == kickLowCutDial;
+        const bool eq = dial == kickLowDial || dial == kickMidDial || dial == kickAirDial;
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 14);
+        dial->label.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        if (eq) dial->slider.setCentreDetent(0.0, 0.25);
+        dial->slider.textFromValueFunction = [lowCut, eq](double value)
+        {
+            if (lowCut) return value <= 0.0 ? juce::String("OFF") : juce::String(value, 0) + "Hz";
+            return juce::String(value, 1) + (eq ? "dB" : "%");
+        };
+        dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        dial->slider.updateText();
+    }
+    kickPressureDial = addDial("kickPressure", "PRESSURE", "Independently compresses low, mid and high bands with moderate makeup for density.");
+    kickCompDial = addDial("kickComp", "COMP", "Applies linked broadband compression for more consistent kick levels.");
+    kickPunchDial = addDial("kickPunch", "PUNCH", "Emphasises the transient using fast and slow envelope contrast.");
+    kickClipDial = addDial("kickClip", "CLIP", "Lowers the soft-knee sample-peak clipping ceiling to shape peaks.");
+    kickWidthDial = addDial("kickWidth", "WIDTH", "Narrows the full stereo signal or widens existing side energy above the bass region.");
+    kickMixDial = addDial("kickMix", "MIX", "Blends the complete Shape, Tone and Enhance result with the KICK input.");
+    for (auto* dial : { kickPressureDial, kickCompDial, kickPunchDial, kickClipDial, kickWidthDial, kickMixDial })
+    {
+        const auto name = processor.parameters.getParameter(dial->parameterId)->getName(64);
+        dial->label.setName(name); dial->slider.setName(name);
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 14);
+        dial->label.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+        if (dial == kickWidthDial) dial->slider.setCentreDetent(0.0, 2.0);
+        dial->slider.textFromValueFunction = [](double value) { return juce::String(value, 1) + "%"; };
+        dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        dial->slider.updateText();
+    }
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
@@ -4154,7 +4212,7 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         false);
     themeDial->label.setJustificationType(juce::Justification::centred);
     themeDial->slider.setRange(0.0, 100.0, 0.1);
-    themeDial->slider.setValue(storedSettings.themePercent,
+    themeDial->slider.setValue(processor.componentPalette().themePercent.value_or(50.0),
                                juce::dontSendNotification);
     themeDial->slider.setDoubleClickReturnValue(true, 50.0);
     themeDial->slider.onInitReset = [this]
@@ -4166,8 +4224,23 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     themeDial->slider.getProperties().set("afterglowTopBarKnob", true);
     themeDial->slider.onValueChange = [this]
     {
+        auto& theme = processor.componentPalette();
+        const bool pendingExternalRefresh = observedThemeRevision != processor.componentThemeRevision();
+        const auto value = themeDial->slider.getValue();
+        if (theme.themePercent != value)
+        {
+            theme.themePercent = value;
+            processor.componentThemeChanged();
+        }
+        if (pendingExternalRefresh)
+        {
+            refreshComponentTheme();
+            if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+        }
+        else
+            observedThemeRevision = processor.componentThemeRevision();
         information.setText(
-            "THEME | Fade between background artwork and the selected colour gradient.",
+            "THEME | Fade from artwork to the selected theme gradient.",
             juce::dontSendNotification);
         repaint();
         if (sequencerPanel != nullptr) sequencerPanel->repaint();
@@ -4175,7 +4248,7 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
 
     componentThemeEditor = std::make_unique<templateTheme::ComponentThemeEditor>(*this,
         processor.componentPalette(), processor.componentThemeFile(), processor.componentThemeSettings(),
-        [this] { refreshComponentTheme(); },
+        [this] { processor.componentThemeChanged(); refreshComponentTheme(); },
         [this](const juce::String& message) { information.setText(message, juce::dontSendNotification); },
         [this](bool visible) { componentThemeButton.setToggleState(visible, juce::dontSendNotification); });
     componentThemeButton.setName("Theme Editor");
@@ -4357,10 +4430,51 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     maximizeModeBox.onChange = [this] { updateEngineControlVisibility(); };
     maximizeMeter = std::make_unique<MaximizeMeterView>(processor);
     content.addAndMakeVisible(*maximizeMeter);
+    kickSpectrum = std::make_unique<KickSpectrumView>(processor);
+    content.addAndMakeVisible(*kickSpectrum);
+    kickPageLabel.setText("SHAPE", juce::dontSendNotification);
+    kickToneLabel.setText("TONE", juce::dontSendNotification);
+    for (auto* label : { &kickPageLabel, &kickToneLabel, &kickNoteLabel })
+    {
+        label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        label->setBorderSize(juce::BorderSize<int>(0));
+        label->setJustificationType(juce::Justification::centred);
+        label->setColour(juce::Label::textColourId, knobLabelColour);
+        label->setInterceptsMouseClicks(false, false);
+        content.addAndMakeVisible(*label);
+    }
+    kickPageLabel.setJustificationType(juce::Justification::centredLeft);
+    kickToneLabel.setJustificationType(juce::Justification::centredLeft);
+    kickFindButton.setName("Find kick frequency");
+    kickFindButton.setTooltip("Estimate the fundamental of an isolated incoming kick. Play a kick within five seconds; manual FREQ remains available.");
+    kickFindButton.getProperties().set("standardTextButton", true);
+    kickFindButton.setClickingTogglesState(false);
+    kickFindButton.onClick = [this]
+    {
+        kickFindDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+        kickFindLastFrame = -1.0;
+        kickFindCandidate = 0.0f;
+        kickFindCandidateTime = 0.0;
+        kickFindButton.setButtonText("FINDING...");
+        refreshKickFind();
+    };
+    content.addAndMakeVisible(kickFindButton);
+    kickPageButton.setName("Kick controls");
+    kickPageButton.setTooltip("Switch the lower row between Tone and Enhance. Shape and FIND stay available; all controls remain active.");
+    kickPageButton.getProperties().set("standardTextButton", true);
+    kickPageButton.setClickingTogglesState(false);
+    kickPageButton.onClick = [this]
+    {
+        kickEnhancePage = !kickEnhancePage;
+        processor.setInstanceKickEnhancePage(kickEnhancePage);
+        updateEngineControlVisibility();
+    };
+    content.addAndMakeVisible(kickPageButton);
 
-    const std::array<juce::String, moduleCount> moduleNames {{"EXCITE","BASS","AIR","WARMTH","PRESENCE","SPECTRAL","TRANSIENT","STEREO","PHASE","MAXIMIZE"}};
-    const std::array<juce::String, moduleCount> moduleIds {{"exciteEnabled","bassEnabled","airEnabled","warmthEnabled","presenceEnabled","spectralEnabled","transientEnabled","stereoEnabled","phaseEnabled","maximizeEnabled"}};
-    const std::array<juce::String, moduleCount> moduleDescriptions {{"Controlled harmonic clarity and detail","Psychoacoustic low-frequency enhancement","High-frequency openness and sparkle","Analogue-style harmonic enrichment","Vocal and instrumental definition","Adaptive frequency enhancement","Attack, sustain and punch shaping","Stereo width and spatial enhancement","Phase-based tonal shaping","Loudness and peak control"}};
+
+    const std::array<juce::String, moduleCount> moduleNames {{"EXCITE","BASS","AIR","WARMTH","PRESENCE","SPECTRAL","TRANSIENT","STEREO","PHASE","MAXIMIZE","KICK"}};
+    const std::array<juce::String, moduleCount> moduleIds {{"exciteEnabled","bassEnabled","airEnabled","warmthEnabled","presenceEnabled","spectralEnabled","transientEnabled","stereoEnabled","phaseEnabled","maximizeEnabled","kickEnabled"}};
+    const std::array<juce::String, moduleCount> moduleDescriptions {{"Controlled harmonic clarity and detail","Psychoacoustic low-frequency enhancement","High-frequency openness and sparkle","Analogue-style harmonic enrichment","Vocal and instrumental definition","Adaptive frequency enhancement","Attack, sustain and punch shaping","Stereo width and spatial enhancement","Phase-based tonal shaping","Loudness and peak control","Kick-specific resonance, decay and attack shaping"}};
     for (std::size_t i = 0; i < moduleCount; ++i)
     {
         auto& selector = moduleSelectors[i];
@@ -4385,7 +4499,8 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         modulePowerAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             processor.parameters, moduleIds[i], power);
     }
-    selectModule(0);
+    kickEnhancePage = processor.getInstanceKickEnhancePage();
+    selectModule(static_cast<std::size_t>(processor.getInstanceEffectPage()));
 
     const auto trackLockedMix = [this](Dial& dial)
     {
@@ -4668,7 +4783,6 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     zoomReady = true;
     observedEditorWidth = getWidth();
-    observedThemeValue = themeDial->slider.getValue();
     saveInterfaceSettings();
     startTimerHz(30);
 }
@@ -4685,8 +4799,10 @@ RadianceAudioProcessorEditor::~RadianceAudioProcessorEditor()
     processor.setTransientDisplayEnabled(false);
     processor.setStereoDisplayEnabled(false);
     processor.setMaximizeDisplayEnabled(false);
+    processor.setKickDisplayEnabled(false);
     closingEditor = true;
     stopTimer();
+    processor.flushComponentTheme();
     componentThemeEditor.reset();
     juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
@@ -4879,6 +4995,8 @@ bool RadianceAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
 void RadianceAudioProcessorEditor::refreshComponentTheme()
 {
     const auto& palette = processor.componentPalette();
+    observedThemeRevision = processor.componentThemeRevision();
+    if (themeDial != nullptr) themeDial->slider.setValue(palette.themePercent.value_or(50.0), juce::dontSendNotification);
     lookAndFeel.setThemePalette(palette);
     zoomLookAndFeel.setThemePalette(palette);
     for (auto& panel : sequencerPanels) if (panel != nullptr) panel->refreshComponentTheme(palette);
@@ -4937,8 +5055,7 @@ juce::Colour RadianceAudioProcessorEditor::colourBarColour() const
 void RadianceAudioProcessorEditor::paintPanelSurround(
     juce::Graphics& g, juce::Rectangle<float> area, float globalY) const
 {
-    const float theme = themeDial != nullptr
-        ? static_cast<float>(themeDial->slider.getValue()) : 50.0f;
+    const float theme = static_cast<float>(processor.componentPalette().themePercent.value_or(50.0));
     templateTheme::paintSurround(g,area,globalY,designWidth,expandedDesignHeight,
                                   backgroundImage,theme,processor.componentPalette());
 }
@@ -5138,6 +5255,7 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     const bool stereoVisible = !presetBrowserOpen && selectedModule == 7;
     const bool phaseVisible = !presetBrowserOpen && selectedModule == 8;
     const bool maximizeVisible = !presetBrowserOpen && selectedModule == 9;
+    const bool kickVisible = !presetBrowserOpen && selectedModule == 10;
     for (auto* dial : { exciteDial, exciteFocusDial, exciteDriveDial, exciteOrderDial, exciteToneDial, exciteDynamicsDial })
         if (dial != nullptr) { dial->label.setVisible(exciteVisible); dial->slider.setVisible(exciteVisible); }
     for (auto* dial : { bassAmountDial, bassFrequencyDial, bassShapeDial, bassLowCutDial, bassDynamicsDial, bassResponseDial })
@@ -5294,6 +5412,34 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
         exciteSpectrum->setVisible(exciteVisible);
         if (exciteVisible) exciteSpectrum->refresh();
     }
+    const auto showKickDial = [](Dial* dial, bool show)
+    {
+        if (dial != nullptr) { dial->label.setVisible(show); dial->slider.setVisible(show); }
+    };
+    for (auto* dial : { kickFrequencyDial, kickSubDial, kickTailDial, kickDeboomDial, kickThumpDial, kickClickDial })
+        showKickDial(dial, kickVisible);
+    for (auto* dial : { kickLowCutDial, kickLowDial, kickMidDial, kickAirDial, kickDepthDial, kickHeatDial })
+        showKickDial(dial, kickVisible && !kickEnhancePage);
+    for (auto* dial : { kickPressureDial, kickCompDial, kickPunchDial, kickClipDial, kickWidthDial, kickMixDial })
+        showKickDial(dial, kickVisible && kickEnhancePage);
+    kickPageButton.setVisible(kickVisible);
+    kickPageButton.setButtonText(kickEnhancePage ? "TONE" : "ENHANCE");
+    kickToneLabel.setText(kickEnhancePage ? "ENHANCE" : "TONE", juce::dontSendNotification);
+    kickFindButton.setVisible(kickVisible);
+    kickPageLabel.setVisible(kickVisible);
+    kickToneLabel.setVisible(kickVisible);
+    kickNoteLabel.setVisible(kickVisible);
+    if (!kickVisible)
+    {
+        kickFindDeadline = 0.0;
+        kickFindButton.setButtonText("FIND");
+    }
+    if (kickSpectrum != nullptr)
+    {
+        processor.setKickDisplayEnabled(kickVisible && isShowing());
+        kickSpectrum->setVisible(kickVisible);
+        if (kickVisible) { kickSpectrum->refresh(); refreshKickFind(); }
+    }
     const int maximizeMode = juce::jmax(1, maximizeModeBox.getSelectedId()) - 1;
     const bool maximizeClipping = maximizeMode == radiancefx::Maximize::softClip || maximizeMode == radiancefx::Maximize::hardClip;
     const bool maximizeDensityMode = maximizeMode == radiancefx::Maximize::density;
@@ -5328,6 +5474,7 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
 void RadianceAudioProcessorEditor::selectModule(std::size_t index)
 {
     selectedModule = juce::jmin(index, moduleCount - 1);
+    processor.setInstanceEffectPage(static_cast<int>(selectedModule));
     for (std::size_t i = 0; i < moduleCount; ++i)
         moduleSelectors[i].setToggleState(i == selectedModule, juce::dontSendNotification);
     updateEngineControlVisibility();
@@ -6644,7 +6791,7 @@ RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::EngineSpectr
 template<std::size_t Capacity, int Engine>
 void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::visibilityChanged()
 {
-    if constexpr (Engine == 1 || Engine == 2 || Engine == 3 || Engine == 4 || Engine == 5)
+    if constexpr (Engine == 1 || Engine == 2 || Engine == 3 || Engine == 4 || Engine == 5 || Engine == 6)
     {
         if (!isVisible())
         {
@@ -6667,6 +6814,7 @@ void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::refresh
     else if constexpr (Engine == 3) ready = processor.readWarmthDisplay(frame);
     else if constexpr (Engine == 4) ready = processor.readPresenceDisplay(frame);
     else if constexpr (Engine == 5) ready = processor.readSpectralDisplay(frame);
+    else if constexpr (Engine == 6) ready = processor.readKickDisplay(frame);
     else ready = processor.readExciteDisplay(frame);
     if (ready)
     {
@@ -6676,7 +6824,7 @@ void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::refresh
         sampleRate = frame.sampleRate;
         windowLength = frame.length;
         const double now = juce::Time::getMillisecondCounterHiRes();
-        const float fallDb = (isBass || Engine == 3 || Engine == 4 || Engine == 5)
+        const float fallDb = (isBass || Engine == 3 || Engine == 4 || Engine == 5 || Engine == 6)
             ? static_cast<float>(juce::jlimit(1.0, 30.0, 0.12 * (now - lastSpectrumTimeMs)))
             : 4.0f;
         lastSpectrumTimeMs = now;
@@ -6708,7 +6856,7 @@ void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::paint(j
     constexpr bool isAir = Engine == 2;
     constexpr bool isWarmth = Engine == 3;
     constexpr bool isPresence = Engine == 4;
-    constexpr bool isSpectral = Engine == 5;
+    constexpr bool isSpectral = Engine == 5 || Engine == 6;
     const std::size_t activeBins = windowLength / 2 + 1;
     const auto& palette = processor.componentPalette();
     const auto border = templateTheme::colour(palette, templateTheme::displayBorder);
@@ -6767,6 +6915,15 @@ void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::paint(j
         g.drawText(hz >= 1000.0 ? juce::String(hz / 1000.0, 0) + "k" : juce::String(hz, 0),
             juce::roundToInt(x) - 15, 139, 30, 11, juce::Justification::centred);
     }
+    if constexpr (Engine == 6)
+    {
+        if (const auto* frequency = processor.parameters.getRawParameterValue("kickFrequency"))
+        {
+            const float x = xFor(frequency->load(std::memory_order_relaxed));
+            g.setColour(text.withAlpha(0.65f));
+            g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
+        }
+    }
     if (!live)
     {
         g.setColour(text.withAlpha(0.75f));
@@ -6802,6 +6959,72 @@ void RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::paint(j
     };
     drawSpectrum(inputDb, inputColour.withAlpha(0.8f));
     drawSpectrum(addedDb, addedColour);
+}
+
+template<std::size_t Capacity, int Engine>
+std::optional<float> RadianceAudioProcessorEditor::EngineSpectrumView<Capacity, Engine>::findKickFrequency() const noexcept
+{
+    if constexpr (Engine == 6)
+    {
+        if (!live || juce::Time::getMillisecondCounterHiRes() - lastSpectrumTimeMs > 180.0) return {};
+        auto estimate = [&](std::size_t c)
+        { return radiancefx::kickpitch::estimate(frame.input[c].data(), frame.length, frame.sampleRate); };
+        if (!frame.stereo) return estimate(0);
+        // Select the louder channel so antiphase stereo kicks do not cancel.
+        double energy[2] {};
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t i = 0; i < frame.length; ++i)
+                energy[c] += static_cast<double>(frame.input[c][i]) * frame.input[c][i];
+        const auto channel = energy[1] > energy[0] ? 1u : 0u;
+        if (auto result = estimate(channel)) return result;
+        return estimate(1u - channel);
+    }
+    return {};
+}
+
+void RadianceAudioProcessorEditor::refreshKickFind()
+{
+    if (kickSpectrum == nullptr || !kickSpectrum->isShowing()) return;
+    if (kickFindDeadline != 0.0)
+    {
+        const double frameTime = kickSpectrum->getCaptureTimeMs();
+        if (frameTime != kickFindLastFrame)
+        {
+            kickFindLastFrame = frameTime;
+            if (const auto estimated = kickSpectrum->findKickFrequency())
+            {
+                // Require two fresh, reasonably consistent windows. A
+                // descending attack sweep or a single noise-like window
+                // therefore does not immediately overwrite manual tuning.
+                if (kickFindCandidate > 0.0f && frameTime - kickFindCandidateTime <= 250.0
+                    && std::abs(*estimated - kickFindCandidate) <= 0.04f * kickFindCandidate)
+                {
+                    setParameterActualValue(processor.parameters.getParameter("kickFrequency"), *estimated);
+                    kickFindDeadline = 0.0;
+                    kickFindButton.setButtonText("FIND");
+                }
+                else
+                {
+                    kickFindCandidate = *estimated;
+                    kickFindCandidateTime = frameTime;
+                }
+            }
+        }
+        if (kickFindDeadline != 0.0 && juce::Time::getMillisecondCounterHiRes() >= kickFindDeadline)
+        {
+            kickFindDeadline = 0.0;
+            kickFindButton.setButtonText("TRY AGAIN");
+        }
+    }
+    const float frequency = processor.parameters.getRawParameterValue("kickFrequency")->load(std::memory_order_relaxed);
+    const int note = juce::roundToInt(69.0 + 12.0 * std::log2(frequency / 440.0));
+    const auto noteName = juce::MidiMessage::getMidiNoteName(note, true, true, 4);
+    kickNoteLabel.setText("NOTE: " + noteName, juce::dontSendNotification);
+    if (frequency != kickLastDisplayFrequency)
+    {
+        kickLastDisplayFrequency = frequency;
+        kickSpectrum->repaint();
+    }
 }
 
 RadianceAudioProcessorEditor::PhaseResponseView::PhaseResponseView(RadianceAudioProcessor& p)
@@ -7174,12 +7397,12 @@ void RadianceAudioProcessorEditor::resized()
     }
     for (std::size_t i = 0; i < moduleCount; ++i)
     {
-        // 188 x 170 selector panel: six equal vertical spaces of 5 px
-        // around five 28 px rows, three equal horizontal spaces of 6 px.
+        // Two columns of six row positions; KICK occupies the last left slot.
+        // Keep the existing 188 x 170 panel and LED hit areas.
         const int x = 24 + static_cast<int>(i % 2) * 91;
-        const int y = 67 + static_cast<int>(i / 2) * 33;
-        moduleSelectors[i].setBounds(x, y, 85, 28);
-        modulePowerButtons[i].setBounds(x + 5, y + 7, 14, 14);
+        const int y = 66 + static_cast<int>(i / 2) * 28;
+        moduleSelectors[i].setBounds(x, y, 85, 23);
+        modulePowerButtons[i].setBounds(x + 5, y + 4, 14, 14);
     }
     if (exciteSpectrum != nullptr) exciteSpectrum->setBounds(220, 70, 234, 154);
     placeDial(exciteDial, 470, 74);
@@ -7287,6 +7510,47 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(maximizeKneeDial, 550, 150);
     placeDial(maximizeClipMixDial, 630, 150);
     placeMode(maximizeModeLabel, maximizeModeBox, 704, 74, 122);
+    if (kickSpectrum != nullptr) kickSpectrum->setBounds(220, 70, 234, 154);
+    // Compact 6-column layout using the exact SQ ATT/REL slider dimensions.
+    // Shape and Tone share the same page, with matched compact controls.
+    const std::array<Dial*, 6> kickShapeDials { kickFrequencyDial, kickSubDial, kickTailDial,
+        kickDeboomDial, kickThumpDial, kickClickDial };
+    for (std::size_t i = 0; i < kickShapeDials.size(); ++i)
+    {
+        if (auto* dial = kickShapeDials[i])
+        {
+            const int x = 464 + static_cast<int>(i) * 60;
+            dial->label.setBounds(x, 91, 60, 13);
+            dial->slider.setBounds(x + 4, 104, 52, 49);
+        }
+    }
+    const std::array<Dial*, 6> kickToneDials { kickLowCutDial, kickLowDial, kickMidDial,
+        kickAirDial, kickDepthDial, kickHeatDial };
+    for (std::size_t i = 0; i < kickToneDials.size(); ++i)
+    {
+        if (auto* dial = kickToneDials[i])
+        {
+            const int x = 464 + static_cast<int>(i) * 60;
+            dial->label.setBounds(x, 165, 60, 13);
+            dial->slider.setBounds(x + 4, 178, 52, 49);
+        }
+    }
+    const std::array<Dial*, 6> kickEnhanceDials { kickPressureDial, kickCompDial, kickPunchDial, kickClipDial, kickWidthDial, kickMixDial };
+    for (std::size_t i = 0; i < kickEnhanceDials.size(); ++i)
+    {
+        if (auto* dial = kickEnhanceDials[i])
+        {
+            const int x = 464 + static_cast<int>(i) * 60;
+            dial->label.setBounds(x, 165, 60, 13);
+            dial->slider.setBounds(x + 4, 178, 52, 49);
+        }
+    }
+    kickPageButton.setBounds(541, 68, 100, 20);
+    kickPageLabel.setBounds(464, 70, 70, 16);
+    kickToneLabel.setBounds(464, 153, 70, 12);
+    kickNoteLabel.setBounds(650, 70, 88, 16);
+    kickFindButton.setBounds(744, 68, 80, 20);
+
     updateEngineControlVisibility();
     dca::sharedHeader::layout(currentPresetLabel, previousPresetButton,
         nextPresetButton, presetBrowserButton, componentThemeButton,
@@ -7338,6 +7602,22 @@ void RadianceAudioProcessorEditor::resized()
 
 void RadianceAudioProcessorEditor::timerCallback()
 {
+    // Also handle DAW-state restoration while an existing editor is open.
+    const auto restoredModule = static_cast<std::size_t>(processor.getInstanceEffectPage());
+    const bool restoredEnhance = processor.getInstanceKickEnhancePage();
+    if (restoredModule != selectedModule || restoredEnhance != kickEnhancePage)
+    {
+        kickEnhancePage = restoredEnhance;
+        selectModule(restoredModule);
+    }
+    processor.serviceComponentTheme();
+    if (observedThemeRevision != processor.componentThemeRevision())
+    {
+        refreshComponentTheme();
+        if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+    }
+
+
     const bool exciteGraphShowing = exciteSpectrum != nullptr && exciteSpectrum->isShowing();
     processor.setExciteDisplayEnabled(exciteGraphShowing);
     if (exciteGraphShowing) exciteSpectrum->refresh();
@@ -7365,6 +7645,15 @@ void RadianceAudioProcessorEditor::timerCallback()
     const bool maximizeGraphShowing = maximizeMeter != nullptr && maximizeMeter->isShowing();
     processor.setMaximizeDisplayEnabled(maximizeGraphShowing);
     if (maximizeGraphShowing) maximizeMeter->refresh();
+    const bool kickGraphShowing = kickSpectrum != nullptr && kickSpectrum->isShowing();
+    processor.setKickDisplayEnabled(kickGraphShowing);
+    if (kickGraphShowing) { kickSpectrum->refresh(); refreshKickFind(); }
+    else if (kickFindDeadline != 0.0)
+    {
+        kickFindDeadline = 0.0;
+        kickFindButton.setButtonText("FIND");
+    }
+
     const bool phaseGraphShowing = phaseResponse != nullptr && phaseResponse->isShowing();
     processor.setPhaseDisplayEnabled(phaseGraphShowing);
     if (phaseGraphShowing) phaseResponse->refresh();
@@ -7411,13 +7700,9 @@ void RadianceAudioProcessorEditor::timerCallback()
     }
 
     const int currentWidth = getWidth();
-    const double currentTheme = themeDial != nullptr
-        ? themeDial->slider.getValue() : 50.0;
-    if (currentWidth != observedEditorWidth
-        || std::abs(currentTheme - observedThemeValue) > 0.0001)
+    if (currentWidth != observedEditorWidth)
     {
         observedEditorWidth = currentWidth;
-        observedThemeValue = currentTheme;
         stableSettingsTicks = 0;
         settingsDirty = true;
     }
@@ -7434,12 +7719,9 @@ void RadianceAudioProcessorEditor::saveInterfaceSettings() const
     const auto directory = RadianceAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
-    const double themePercent = themeDial != nullptr
-        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 50.0;
     juce::String text;
     text << "; Radiance interface settings\r\n"
          << "[GUI]\r\n"
-         << "ThemePercent=" << juce::String(themePercent, 1) << "\r\n"
          << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
          << "SequencerAnimate="
          << (sequencerPanel != nullptr && sequencerPanel->getAnimate()

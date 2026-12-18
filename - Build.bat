@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Radiance_artefacts\Release\VST3\Radiance.vst3\Con
 set "FINAL_PLUGIN=%DIST_DIR%\Radiance.vst3"
 
 echo.
-echo Radiance 64-bit VST3 - v0.1.27 Build
+echo Radiance 64-bit VST3 - v0.1.30 Build
 echo ======================================
 echo.
 

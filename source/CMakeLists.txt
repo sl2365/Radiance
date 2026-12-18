@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Radiance VERSION 0.1.27 LANGUAGES C CXX)
+project(Radiance VERSION 0.1.30 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -38,8 +38,8 @@ juce_generate_juce_header(Radiance)
 target_sources(Radiance PRIVATE
     PluginProcessor.cpp PluginProcessor.h PresetStateCompatibility.h
     PluginEditor.cpp PluginEditor.h SortedChoiceAttachment.h MidiLearnIcon.h InterfaceStateLogic.h SharedHeaderLayout.h
-    ThemePalette.h ThemeBackdrop.h ComponentThemeEditor.h
-    RadianceSequencer.h RadianceExciter.h RadianceExciteSpectrum.h RadianceBass.h RadianceAir.h RadianceWarmth.h RadiancePresence.h RadianceSpectral.h RadianceTransient.h RadianceTransientDisplay.h RadianceStereo.h RadianceStereoDisplay.h RadiancePhase.h RadiancePhasePlot.h RadianceMaximize.h RadianceMaximizeDisplay.h)
+    ThemePalette.h SharedThemeStore.h ThemeBackdrop.h ComponentThemeEditor.h
+    RadianceSequencer.h RadianceExciter.h RadianceExciteSpectrum.h RadianceBass.h RadianceAir.h RadianceWarmth.h RadiancePresence.h RadianceSpectral.h RadianceTransient.h RadianceTransientDisplay.h RadianceStereo.h RadianceStereoDisplay.h RadiancePhase.h RadiancePhasePlot.h RadianceMaximize.h RadianceMaximizeDisplay.h RadianceKick.h RadianceKickTone.h RadianceKickEnhance.h RadianceKickPitch.h)
 target_compile_features(Radiance PRIVATE cxx_std_17)
 target_compile_definitions(Radiance PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Radiance PRIVATE juce::juce_audio_utils RadianceResources

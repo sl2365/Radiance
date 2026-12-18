@@ -1,5 +1,33 @@
 # Radiance Changelog
 
+## v0.1.30 — Kick Enhance and retained FX page
+
+- Add original three-band PRESSURE, linked broadband COMP, transient PUNCH, soft-knee CLIP and bass-protected bipolar WIDTH after Shape and Tone. All default to neutral; no additional latency or oversampling.
+- Add independent unipolar KICK MIX (100% factory default) for the complete engine; its output is reflected by the measured spectrum. Preserve all earlier engine algorithms and FIND input.
+- Keep the compact Shape row and FIND visible. Switch only the lower six-knob row between Tone and Enhance; all stages remain active independently of visibility.
+- Remember the selected FX page and KICK lower row per processor instance, including PHI editor recreation and DAW project state; sound presets and shared themes cannot override navigation.
+- Append six sequencer targets (schema 24, 127 targets); retain previous choices and automation/MIDI Learn IDs.
+- Keep the complete v0.1.29 shared global theme implementation unchanged.
+- Verify Enhance standalone DSP at 32–192 kHz and exact neutral compatibility with Shape/Tone. Full Windows build and host testing remain pending.
+
+## v0.1.29 — Global complete theme and Kick Tone
+
+- Port the exact shared theme store from Template v0.1.81 / Simulant v1.34.2, including the XML persistence and editor integration. All Radiance instances share the complete last-used theme (all 53 colours, THEME knob and Hide Bar), restore it on host restart, and refresh upon edits and named-theme loads. Remove the old per-instance palette and separate THEME setting; named themes remain independent and host/preset state cannot override the active theme.
+- Add a second compact KICK row: LO CUT (OFF–120 Hz), LOW/MID/AIR (bipolar −12 to 12 dB), DEPTH and HEAT (0–100%). Retain the six Shape controls and FIND on the same page. No changed Shape DSP.
+- Implement input-driven tuned upper-harmonic depth, broad low/high shelves and mid bell, optional intentional rounded saturation and final low cut. Neutral Tone bypasses its own DSP; Tone-only and combined processing are supported. Smooth controls and enable transitions, cache coefficients, maintain separate channel states, and capture the actual combined KICK output without changing pitch detection.
+- Append six sequencer targets (schema 23, 121 targets), preserving the first 115 and existing automation/MIDI Learn behavior.
+- Standalone KICK Shape regression and Tone tests pass at 32–192 kHz; complete shared-theme XML and persistence logic checks pass using local JUCE stand-ins. Windows VST3 compilation, host theme behavior, listening, GUI and full-plugin CPU checks remain pending.
+
+## v0.1.28 — Kick Shape foundation
+
+- Add the independent KICK engine in row six of the left selector column; fit the six evenly pitched rows inside the existing panel, leaving the sixth right slot vacant. KICK uses the existing Main effect LEDs theme colour.
+- Add FREQ (25–150 Hz), SUB, bipolar TAIL, DEBOOM, THUMP and CLICK using compact SQ ATT/REL knob and value-box dimensions. Reserve the second row for Tone controls so Shape and Tone can share a page.
+- Add original input-driven resonant sub reinforcement, signed low-tail shaping, decay-weighted deboom, linked onset thump and fast click emphasis. Process KICK before EXCITE and keep MAXIMIZE last; no existing DSP algorithm is altered.
+- Add a measured INPUT/OUTPUT spectrum, tuned frequency marker, note readout and FIND. Estimate the periodic decay of isolated kick input on the editor thread, favouring the decay after the initial pitch sweep, and confirm consistent estimates from two fresh windows. Timeout leaves manual frequency unchanged.
+- Smooth controls and power, skip fully inactive blocks, use cached control-rate filter tuning and fixed, independent channel states. No lookahead, audio-thread allocation or FFT; no internal clipper. Allow up to two seconds of host-reported tail while enabled.
+- Append six sequencer targets, without renumbering the existing 109 targets (schema 22, 115 targets). Retain host automation, MIDI Learn, preset defaults and older schema support.
+- Standalone checks at 32–192 kHz pass for exact neutral transparency, distinct Shape functions, frequency selectivity, silence, stereo linkage/isolation, finite control sweeps and measured spectrum capture. Verify isolated decaying tone detection and typical descending kick pitch sweep; Windows VST3 build, GUI, listening and full-plugin CPU testing remain pending.
+
 ## v0.1.27 — Main effect LED theme colour
 
 - Include the v0.1.26 display colour update and add the independent Main effect LEDs theme entry for all ten enabled engine-button LEDs, with the original amber factory colour.
