@@ -33,6 +33,8 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
         return juce::Result::fail("Invalid or unsupported preset/state schema.");
 
     const int schema = static_cast<int>(version);
+    if (!hostState && schema != currentSchema)
+        return juce::Result::fail("This preset is not from the current Radiance version.");
     const int maxTarget = targetLimit(schema);
     if (maxTarget < 0)
         return juce::Result::fail("This older preset/state schema has incompatible parameter choices.");
@@ -54,7 +56,11 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
         const auto id = source.getProperty("id").toString();
         if (id.isEmpty()) return juce::Result::fail("A preset parameter has no ID.");
         const auto field = fields.find(id);
-        if (field == fields.end()) continue; // Obsolete parameter, not part of this product's current layout.
+        if (field == fields.end())
+        {
+            if (!hostState) return juce::Result::fail("Unknown preset parameter: " + id);
+            continue; // Host project migration only.
+        }
         if (!seen.insert(id).second)
             return juce::Result::fail("Duplicate preset parameter: " + id);
 
@@ -73,8 +79,9 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
             return juce::Result::fail("Missing current parameter: " + id);
 
         const auto& range = parameter->getNormalisableRange();
-        // Finite values from older, wider ranges adapt to current bounds.
-        // In-range actual (not normalised) values are retained exactly.
+        // Only older host project values may adapt to current ranges.
+        if (!hostState && (static_cast<float>(value) < range.start || static_cast<float>(value) > range.end))
+            return juce::Result::fail("Preset parameter out of range: " + id);
         if (value < range.start || value > range.end)
             field->second.setProperty("value",
                 value < range.start ? range.start : range.end, nullptr);
@@ -84,10 +91,11 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
 
     if (seen.empty())
         return juce::Result::fail("No recognised preset parameters.");
+    if (!hostState && seen.size() != fields.size())
+        return juce::Result::fail("Preset is missing current parameters.");
 
-    // Before exclusive ownership, duplicate assignments could be legitimate.
-    // Keep the earliest bank/slot for old schemas; current-schema duplicates
-    // indicate a conflicting state and must still be rejected.
+    // Only older host projects may repair obsolete target ownership.
+    // Current presets and current host states reject duplicates.
     std::set<int> owners;
     for (int bank = 0; bank < bankCount; ++bank)
         for (int slot = 0; slot < slots; ++slot)
@@ -100,7 +108,7 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
             const int choice = static_cast<int>(value);
             if (choice != 0 && !owners.insert(choice).second)
             {
-                if (schema == currentSchema)
+                if (!hostState || schema == currentSchema)
                     return juce::Result::fail("Duplicate sequencer target assignment.");
                 field->second.setProperty("value", 0, nullptr);
             }
@@ -110,6 +118,8 @@ juce::Result complete(juce::ValueTree& incoming, const juce::ValueTree& factory,
     {
         const auto key = "waveform" + juce::String(bank + 1);
         double wave = sine;
+        if (!hostState && !incoming.hasProperty(key))
+            return juce::Result::fail("Preset is missing a sequencer waveform.");
         if (incoming.hasProperty(key)
             && (!number(incoming.getProperty(key), wave)
                 || std::floor(wave) != wave || wave < -1 || wave > 13))

@@ -44,6 +44,7 @@ RadianceAudioProcessor::RadianceAudioProcessor()
     initialiseInterfaceState();
     setSavedParameterState(parameters.copyState());
     getPresetsDirectory().createDirectory();
+    ensureInitPreset();
     getSequencesDirectory().createDirectory();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
@@ -98,6 +99,7 @@ void RadianceAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
     state.removeProperty("instanceZoom", nullptr);
     state.removeProperty("instanceEffectPage", nullptr);
     state.removeProperty("instanceKickEnhancePage", nullptr);
+    state.removeProperty("instanceMaximizeProtectPage", nullptr);
 }
 
 namespace
@@ -110,7 +112,7 @@ bool isSequencerNudge(const juce::String& id)
 
 bool RadianceAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
-    if (radiancefx::sequencer::isTargetAssignmentId(id)) return false;
+    if (radiancefx::sequencer::isTargetAssignmentId(id) || id == "maximizeLook" || id == "maximizeOversampling" || id == "maximizeTruePeak") return false;
     return radiancefx::sequencer::baseId(id) == "sequencerWaveform" || radiancefx::sequencer::baseId(id) == "sequencerUserSequence"
         || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
 }
@@ -295,8 +297,10 @@ void RadianceAudioProcessor::updateMidiCapture()
     const bool needed = midiArmedId.isNotEmpty() || std::any_of(midiMapping.begin(), midiMapping.end(),
         [](const juce::String& id) { return id.isNotEmpty(); });
     midiCaptureEnabled.store(needed, std::memory_order_release);
-    if (needed) { if (!isTimerRunning()) startTimerHz(60); }
-    else stopTimer();
+    // A slow timer observes quality settings with the editor closed; switch
+    // to the fast timer while a path transition is pending.
+    if (needed || pendingMaximizeQuality.load(std::memory_order_relaxed)>=0) { if (!isTimerRunning() || getTimerInterval() > 17) startTimerHz(60); }
+    else if (!isTimerRunning() || getTimerInterval() != 250) startTimer(250);
 }
 
 void RadianceAudioProcessor::armMidiLearn(const juce::String& id)
@@ -363,6 +367,8 @@ void RadianceAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexcep
 
 void RadianceAudioProcessor::timerCallback()
 {
+    serviceMaximizeQuality();
+    if (!midiCaptureEnabled.load(std::memory_order_acquire)) return;
     bool mappingChanged = false;
     {
         const juce::ScopedLock lock(midiStateLock);
@@ -465,11 +471,39 @@ juce::File RadianceAudioProcessor::getSequencesDirectory()
     return getDataDirectory().getChildFile("Sequences");
 }
 
+// Construct INIT from the immutable factory snapshot, not the current patch.
+void RadianceAudioProcessor::ensureInitPreset() const
+{
+    static juce::CriticalSection creationLock;
+    const juce::ScopedLock lock(creationLock);
+    const auto folder = getPresetsDirectory().getChildFile("Default");
+    if (folder.createDirectory().failed()) return;
+    const auto target = folder.getChildFile("INIT.radpreset");
+    if (target.exists()) return;
+    auto state = factoryParameterState.createCopy();
+    if (auto xml = state.createXml())
+    {
+        const juce::TemporaryFile temp(target);
+        if (temp.getFile().replaceWithText(xml->toString()) && !target.exists())
+        {
+#if JUCE_WINDOWS
+            // Do not replace an INIT created concurrently by a different host.
+            ::MoveFileW(temp.getFile().getFullPathName().toWideCharPointer(),
+                        target.getFullPathName().toWideCharPointer());
+#else
+            temp.overwriteTargetFileWithTemporary();
+#endif
+        }
+    }
+}
+
 juce::Result RadianceAudioProcessor::savePresetToFile(
     const juce::File& presetFile)
 {
     if (presetFile == juce::File())
         return juce::Result::fail("No preset file was selected.");
+    if (!presetFile.hasFileExtension(".radpreset"))
+        return juce::Result::fail("Radiance presets must use the .radpreset extension.");
 
     const auto parent = presetFile.getParentDirectory();
     const auto root = getPresetsDirectory();
@@ -501,7 +535,7 @@ juce::Result RadianceAudioProcessor::savePresetToFile(
     return juce::Result::ok();
 }
 
-juce::Result RadianceAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
+juce::Result RadianceAudioProcessor::validateAndPrepareState(juce::ValueTree& state, bool hostState)
 {
     using namespace radiancefx::sequencer;
     return dca::presetState::complete(state, factoryParameterState, parameters,
@@ -509,6 +543,12 @@ juce::Result RadianceAudioProcessor::completeCompatibleState(juce::ValueTree& st
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 29) return 141; // Host project migration only.
+            if (schema == 28) return 141; // Host project migration only.
+            if (schema == 27) return 138; // Host project migration only.
+            if (schema == 26) return 135; // Earlier host projects only.
+            if (schema == 25) return 129;
+            if (schema == 24) return 127;
             if (schema == 23) return 121;
             if (schema == 22) return 115;
             if (schema == 21) return 109;
@@ -542,6 +582,8 @@ juce::Result RadianceAudioProcessor::loadPresetFromFile(
 {
     if (! presetFile.existsAsFile())
         return juce::Result::fail("The preset file no longer exists.");
+    if (!presetFile.hasFileExtension(".radpreset"))
+        return juce::Result::fail("Radiance presets must use the .radpreset extension.");
     const auto parent = presetFile.getParentDirectory();
     const auto root = getPresetsDirectory();
     if (parent != root && ! parent.isAChildOf(root))
@@ -552,7 +594,7 @@ juce::Result RadianceAudioProcessor::loadPresetFromFile(
     if (xml == nullptr || ! xml->hasTagName("RadianceParameters"))
         return juce::Result::fail("This is not a Radiance preset.");
     auto restored = juce::ValueTree::fromXml(*xml);
-    if (const auto completed = completeCompatibleState(restored, false); completed.failed())
+    if (const auto completed = validateAndPrepareState(restored, false); completed.failed())
         return completed;
 
     if (!validateSequencerTargetState(restored))
@@ -649,7 +691,7 @@ RadianceAudioProcessor::createParameterLayout()
         {
             return text.getFloatValue() * 0.01f;
         });
-    auto outputRange = juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f);
+    auto outputRange = juce::NormalisableRange<float>(-24.0f, 12.0f, 0.0f);
     outputRange.setSkewForCentre(0.0f);
 
     layout.push_back(std::make_unique<APB>(juce::ParameterID("exciteEnabled", 1), "Excite Enabled", false));
@@ -663,288 +705,343 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APB>(juce::ParameterID("phaseEnabled", 1), "Phase Enabled", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID("maximizeEnabled", 1), "Maximize Enabled", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID("kickEnabled", 1), "Kick Enabled", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("drumsEnabled", 1), "Drums Enabled", false));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteAmount", 1), "Excite Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto focusRange = juce::NormalisableRange<float>(800.0f, 10000.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto focusRange = juce::NormalisableRange<float>(800.0f, 10000.0f, 0.0f);
     focusRange.setSkewForCentre(3500.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteFocus", 1), "Excite Focus",
         focusRange, 3500.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("exciteMode", 1), "Excite Mode",
         juce::StringArray { "Balanced", "Even", "Odd", "Adaptive", "Silk" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteDrive", 1), "Excite Drive",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteOrder", 1), "Excite Order",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteTone", 1), "Excite Tone",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteDynamics", 1), "Excite Dynamics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassAmount", 1), "Bass Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto bassFreqRange = juce::NormalisableRange<float>(30.0f, 240.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto bassFreqRange = juce::NormalisableRange<float>(30.0f, 240.0f, 0.0f);
     bassFreqRange.setSkewForCentre(90.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassFrequency", 1), "Bass Frequency",
         bassFreqRange, 90.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("bassMode", 1), "Bass Mode",
         juce::StringArray { "Bass Punch", "Dynamic Bass", "Harmonics", "Resonant", "Subharmonic", "Tight Bass", "Virtual Bass" }, 2));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassShape", 1), "Bass Shape",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassLowCut", 1), "Bass Low Cut",
-        juce::NormalisableRange<float>(0.0f, 120.0f, 0.5f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
+        juce::NormalisableRange<float>(0.0f, 120.0f, 0.0f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassDynamics", 1), "Bass Dynamics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto bassResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto bassResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 0.0f);
     bassResponseRange.setSkewForCentre(90.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassResponse", 1), "Bass Response",
         bassResponseRange, 90.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassHarmonic", 1), "Bass Harmonics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassSubBlend", 1), "Bass Sub Blend",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassBody", 1), "Bass Body",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airAmount", 1), "Air Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto airFrequencyRange = juce::NormalisableRange<float>(2000.0f, 16000.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto airFrequencyRange = juce::NormalisableRange<float>(2000.0f, 16000.0f, 0.0f);
     airFrequencyRange.setSkewForCentre(6000.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airFrequency", 1), "Air Frequency",
         airFrequencyRange, 6000.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("airMode", 1), "Air Mode",
         juce::StringArray { "Dynamic Brilliance", "Harmonic Air", "Spectral Lift", "Focused Air", "Sibilance Guard" }, 2));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airShape", 1), "Air Shape",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airTone", 1), "Air Tone",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airDynamics", 1), "Air Dynamics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto airResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto airResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 0.0f);
     airResponseRange.setSkewForCentre(65.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airResponse", 1), "Air Response",
         airResponseRange, 65.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airHarmonic", 1), "Air Harmonic Blend",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("airGuard", 1), "Air Guard",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthAmount", 1), "Warmth Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto warmthFrequencyRange = juce::NormalisableRange<float>(150.0f, 2400.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto warmthFrequencyRange = juce::NormalisableRange<float>(150.0f, 2400.0f, 0.0f);
     warmthFrequencyRange.setSkewForCentre(700.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthFrequency", 1), "Warmth Frequency",
         warmthFrequencyRange, 700.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("warmthMode", 1), "Warmth Mode",
         juce::StringArray { "Tape", "Transformer", "Tube", "Bloom", "Console" }, 2));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthDrive", 1), "Warmth Drive",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthShape", 1), "Warmth Shape",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthTone", 1), "Warmth Tone",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthDynamics", 1), "Warmth Dynamics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthComp", 1), "Warmth Compression",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthBias", 1), "Warmth Bias",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("warmthBody", 1), "Warmth Body",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceAmount", 1), "Presence Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto presenceFrequencyRange = juce::NormalisableRange<float>(800.0f, 6000.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto presenceFrequencyRange = juce::NormalisableRange<float>(800.0f, 6000.0f, 0.0f);
     presenceFrequencyRange.setSkewForCentre(2500.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceFrequency", 1), "Presence Frequency",
         presenceFrequencyRange, 2500.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("presenceMode", 1), "Presence Mode",
         juce::StringArray { "Articulation", "Clarity", "Forward", "Focus", "Edge" }, 1));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceShape", 1), "Presence Shape",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceTone", 1), "Presence Tone",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceDynamics", 1), "Presence Dynamics",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto presenceResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto presenceResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 0.0f);
     presenceResponseRange.setSkewForCentre(45.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceResponse", 1), "Presence Response",
         presenceResponseRange, 45.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceAttack", 1), "Presence Attack",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceMask", 1), "Presence Mask",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceGuard", 1), "Presence Guard",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("presenceHarmonic", 1), "Presence Harmonics",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralAmount", 1), "Spectral Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto spectralResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto spectralResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 0.0f);
     spectralResponseRange.setSkewForCentre(70.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralResponse", 1), "Spectral Response",
         spectralResponseRange, 70.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("spectralMode", 1), "Spectral Mode",
         juce::StringArray { "Balance", "Contrast", "Detail", "Reveal", "Smooth" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralTilt", 1), "Spectral Tilt",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto spectralFocusRange = juce::NormalisableRange<float>(60.0f, 14580.0f, 1.0f);
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto spectralFocusRange = juce::NormalisableRange<float>(60.0f, 14580.0f, 0.0f);
     spectralFocusRange.setSkewForCentre(1080.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralFocus", 1), "Spectral Focus",
         spectralFocusRange, 1080.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralWidth", 1), "Spectral Width",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralRange", 1), "Spectral Range",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralLift", 1), "Spectral Lift",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralCut", 1), "Spectral Cut",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralAttack", 1), "Spectral Attack",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientAttack", 1), "Transient Attack",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSustain", 1), "Transient Sustain",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("transientMode", 1), "Transient Mode",
         juce::StringArray { "Classic", "Punch", "Tail", "Snap", "Body" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSensitivity", 1), "Transient Sensitivity",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
-    auto transientAttackTimeRange = juce::NormalisableRange<float>(8.0f, 100.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    auto transientAttackTimeRange = juce::NormalisableRange<float>(8.0f, 100.0f, 0.0f);
     transientAttackTimeRange.setSkewForCentre(22.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientAttackTime", 1), "Transient Attack Time",
         transientAttackTimeRange, 22.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
-    auto transientSustainTimeRange = juce::NormalisableRange<float>(15.0f, 250.0f, 1.0f);
+    auto transientSustainTimeRange = juce::NormalisableRange<float>(15.0f, 250.0f, 0.0f);
     transientSustainTimeRange.setSkewForCentre(45.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSustainTime", 1), "Transient Sustain Time",
         transientSustainTimeRange, 45.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSoftness", 1), "Transient Softness",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto transientDetectorFrequencyRange = juce::NormalisableRange<float>(150.0f, 4000.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto transientDetectorFrequencyRange = juce::NormalisableRange<float>(150.0f, 4000.0f, 0.0f);
     transientDetectorFrequencyRange.setSkewForCentre(650.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientDetectorFrequency", 1), "Transient Detector Frequency",
-        transientDetectorFrequencyRange, 650.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
-    auto transientDecayTimeRange = juce::NormalisableRange<float>(60.0f, 600.0f, 1.0f);
+        transientDetectorFrequencyRange, 650.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")
+            .withStringFromValueFunction([](float value, int) { return juce::String(juce::roundToInt(value)); })));
+    auto transientDecayTimeRange = juce::NormalisableRange<float>(60.0f, 600.0f, 0.0f);
     transientDecayTimeRange.setSkewForCentre(180.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientDecayTime", 1), "Transient Decay Time",
         transientDecayTimeRange, 180.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientBodyWeight", 1), "Transient Body Weight",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoWidth", 1), "Stereo Width",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto stereoFrequencyRange = juce::NormalisableRange<float>(40.0f, 4000.0f, 1.0f);
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto stereoFrequencyRange = juce::NormalisableRange<float>(40.0f, 4000.0f, 0.0f);
     stereoFrequencyRange.setSkewForCentre(300.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoFrequency", 1), "Stereo Frequency",
         stereoFrequencyRange, 200.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("stereoMode", 1), "Stereo Mode",
         juce::StringArray { "Full Band", "High Band", "Low Band", "Spatial", "Focus", "Dynamic" }, 0));
-    auto stereoLowCutRange = juce::NormalisableRange<float>(0.0f, 600.0f, 1.0f);
+    auto stereoLowCutRange = juce::NormalisableRange<float>(0.0f, 600.0f, 0.0f);
     stereoLowCutRange.setSkewForCentre(100.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoLowCut", 1), "Stereo Low Cut",
         stereoLowCutRange, 0.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoGuard", 1), "Stereo Guard",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto stereoResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto stereoResponseRange = juce::NormalisableRange<float>(10.0f, 250.0f, 0.0f);
     stereoResponseRange.setSkewForCentre(65.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoResponse", 1), "Stereo Response",
         stereoResponseRange, 65.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
-    auto stereoFocusQRange = juce::NormalisableRange<float>(0.35f, 4.0f, 0.01f);
+    auto stereoFocusQRange = juce::NormalisableRange<float>(0.35f, 4.0f, 0.0f);
     stereoFocusQRange.setSkewForCentre(1.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoFocusQ", 1), "Stereo Focus Q",
         stereoFocusQRange, 0.71f, juce::AudioParameterFloatAttributes()));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoDiffusion", 1), "Stereo Diffusion",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoSpread", 1), "Stereo Spread",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoTarget", 1), "Stereo Dynamic Target",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseAmount", 1), "Phase Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
-    auto phaseFrequencyRange = juce::NormalisableRange<float>(40.0f, 6000.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    auto phaseFrequencyRange = juce::NormalisableRange<float>(40.0f, 6000.0f, 0.0f);
     phaseFrequencyRange.setSkewForCentre(500.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseFrequency", 1), "Phase Frequency",
         phaseFrequencyRange, 800.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("phaseMode", 1), "Phase Mode",
         juce::StringArray { "Rotation", "Contour", "Stereo Phase", "Dispersion", "Alignment" }, 0));
-    auto phaseQRange = juce::NormalisableRange<float>(0.25f, 4.0f, 0.01f);
+    auto phaseQRange = juce::NormalisableRange<float>(0.25f, 4.0f, 0.0f);
     phaseQRange.setSkewForCentre(0.7f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseQ", 1), "Phase Q",
         phaseQRange, 0.65f));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseStages", 1), "Phase Stages",
         juce::NormalisableRange<float>(1.0f, 4.0f, 1.0f), 2.0f));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseColour", 1), "Phase Colour",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 80.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 80.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseOffset", 1), "Phase Offset",
-        juce::NormalisableRange<float>(-10.0f, 10.0f, 0.01f), 2.0f,
+        juce::NormalisableRange<float>(-10.0f, 10.0f, 0.0f), 2.0f,
         juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseSpread", 1), "Phase Spread",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 65.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 65.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseSpacing", 1), "Phase Spacing",
+        juce::NormalisableRange<float>(0.0f, 200.0f, 0.0f), 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("phaseLowCut", 1), "Phase Low Cut",
+        juce::NormalisableRange<float>(0.0f, 600.0f, 0.0f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel("Hz")
+            .withStringFromValueFunction([](float value, int)
+            { return value <= 0.0f ? juce::String("OFF") : juce::String(juce::roundToInt(value)); })));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeAmount", 1), "Maximize Amount",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeCeiling", 1), "Maximize Ceiling",
-        juce::NormalisableRange<float>(-18.0f, 0.0f, 0.1f), -1.0f,
+        juce::NormalisableRange<float>(-18.0f, 0.0f, 0.0f), -1.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("maximizeMode", 1), "Maximize Mode",
         juce::StringArray { "Clean", "Density", "Soft Clip", "Adaptive", "Hard Clip" }, 0));
-    auto maximizeReleaseRange = juce::NormalisableRange<float>(10.0f, 600.0f, 1.0f);
+    auto maximizeReleaseRange = juce::NormalisableRange<float>(10.0f, 600.0f, 0.0f);
     maximizeReleaseRange.setSkewForCentre(150.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeRelease", 1), "Maximize Release",
         maximizeReleaseRange, 150.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
-    auto maximizeHoldRange = juce::NormalisableRange<float>(0.0f, 120.0f, 1.0f);
+    auto maximizeHoldRange = juce::NormalisableRange<float>(0.0f, 120.0f, 0.0f);
     maximizeHoldRange.setSkewForCentre(30.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeHold", 1), "Maximize Hold",
         maximizeHoldRange, 30.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeKnee", 1), "Maximize Knee",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeDensity", 1), "Maximize Density",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f, percentageAttributes));
-    auto maximizeResponseRange = juce::NormalisableRange<float>(25.0f, 250.0f, 1.0f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    auto maximizeResponseRange = juce::NormalisableRange<float>(25.0f, 250.0f, 0.0f);
     maximizeResponseRange.setSkewForCentre(100.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeResponse", 1), "Maximize Response",
         maximizeResponseRange, 100.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeAdapt", 1), "Maximize Adapt",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 75.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 75.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeClipMix", 1), "Maximize Clip Blend",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
-    auto kickFrequencyRange = juce::NormalisableRange<float>(25.0f, 150.0f, 0.1f);
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizePump", 1), "Maximize Pump",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeLink", 1), "Maximize Link",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeTarget", 1), "Maximize Target",
+        juce::NormalisableRange<float>(-31.0f, -6.0f, 0.0f), -31.0f,
+        juce::AudioParameterFloatAttributes().withLabel("LUFS")
+            .withStringFromValueFunction([](float value, int)
+            { return value <= -31.0f ? juce::String("OFF") : juce::String(value, 1); })
+            .withValueFromStringFunction([](const juce::String& text)
+            { return text.equalsIgnoreCase("OFF") ? -31.0f : text.getFloatValue(); })));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeTransientProtect", 1), "Maximize Transient Protection",
+        juce::NormalisableRange<float>(0.0f,100.0f,0.0f),0.0f,percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("maximizeBassProtect", 1), "Maximize Bass Protection",
+        juce::NormalisableRange<float>(0.0f,100.0f,0.0f),0.0f,percentageAttributes));
+    // Structural choices are saved and applied with live path transitions.
+    // They cannot be sequenced or automated during playback.
+    const auto qualityAttributes = juce::AudioParameterChoiceAttributes().withAutomatable(false);
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("maximizeLook", 1), "Maximize Lookahead",
+        juce::StringArray { "Off", "1 ms", "2 ms", "5 ms", "10 ms", "20 ms" }, 0, qualityAttributes));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("maximizeOversampling", 1), "Maximize Oversampling",
+        juce::StringArray { "Off", "2x", "4x", "8x" }, 0, qualityAttributes));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("maximizeTruePeak", 1), "Maximize True Peak",
+        juce::StringArray { "Off", "On" }, 0, qualityAttributes));
+    auto kickFrequencyRange = juce::NormalisableRange<float>(25.0f, 150.0f, 0.0f);
     kickFrequencyRange.setSkewForCentre(55.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickFrequency", 1), "Kick Frequency",
         kickFrequencyRange, 55.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickSub", 1), "Kick Sub",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickTail", 1), "Kick Tail",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickDeboom", 1), "Kick DeBoom",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickThump", 1), "Kick Thump",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickClick", 1), "Kick Click",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickLowCut", 1), "Kick Low Cut",
-        juce::NormalisableRange<float>(0.0f, 120.0f, 1.0f), 0.0f,
+        juce::NormalisableRange<float>(0.0f, 120.0f, 0.0f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel("Hz")
             .withStringFromValueFunction([](float value, int)
-            { return value <= 0.0f ? juce::String("OFF") : juce::String(value, 0); })));
+            { return value <= 0.0f ? juce::String("OFF") : juce::String(juce::roundToInt(value)); })));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickLow", 1), "Kick Low",
-        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.0f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickMid", 1), "Kick Mid",
-        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.0f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickAir", 1), "Kick Air",
-        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.0f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickDepth", 1), "Kick Depth",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickHeat", 1), "Kick Heat",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickPressure", 1), "Kick Pressure",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickComp", 1), "Kick Comp",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickPunch", 1), "Kick Punch",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickClip", 1), "Kick Clip",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickWidth", 1), "Kick Width",
-        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, percentageAttributes));
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("kickMix", 1), "Kick Mix",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f, percentageAttributes));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsPunch", 1), "Drums Punch",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsBody", 1), "Drums Body",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsSnap", 1), "Drums Snap",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsSizzle", 1), "Drums Sizzle",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsRoom", 1), "Drums Room",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsMix", 1), "Drums Mix",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
+    auto drumsTimingRange = juce::NormalisableRange<float>(25.0f, 400.0f, 0.0f);
+    drumsTimingRange.setSkewForCentre(100.0f);
+    auto drumsSensitivityRange = juce::NormalisableRange<float>(25.0f, 200.0f, 0.0f);
+    drumsSensitivityRange.setSkewForCentre(100.0f);
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsAttack", 1), "Drums Attack",
+        drumsTimingRange, 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsRelease", 1), "Drums Release",
+        drumsTimingRange, 100.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("drumsSensitivity", 1), "Drums Sensitivity",
+        drumsSensitivityRange, 100.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::mix, 1), "Mix",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 35.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")
             .withStringFromValueFunction([](float value, int)
             { return juce::String(2.0f * value - 100.0f, 1); })
@@ -990,19 +1087,19 @@ RadianceAudioProcessor::createParameterLayout()
             bankName + " Unipolar Negative", false));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(radiancefx::sequencer::bankId("sequencerAttack", bank), 1), bankName + " Attack",
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
+            juce::NormalisableRange<float>(0.0f, 1.0f, 0.0f), 0.0f,
             targetDepthAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(radiancefx::sequencer::bankId("sequencerRelease", bank), 1), bankName + " Release",
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
+            juce::NormalisableRange<float>(0.0f, 1.0f, 0.0f), 0.0f,
             targetDepthAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(radiancefx::sequencer::bankId("sequencerPeak", bank), 1), bankName + " Depth",
-            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.0f), 0.0f,
             sequencerDepthOffsetAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(radiancefx::sequencer::bankId("sequencerMove", bank), 1), bankName + " Offset",
-            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.0f), 0.0f,
             sequencerDepthOffsetAttributes));
         for (int step = 0; step < radiancefx::sequencer::stepCount; ++step)
             layout.push_back(std::make_unique<APF>(
@@ -1027,12 +1124,12 @@ RadianceAudioProcessor::createParameterLayout()
                 juce::ParameterID(
                     radiancefx::sequencer::targetDepthParameterId(slot, bank), 1),
                 bankName + " Target " + juce::String(slot + 1) + " Depth",
-                juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f,
+                juce::NormalisableRange<float>(0.0f, 1.0f, 0.0f), 1.0f,
                 targetDepthAttributes));
             layout.push_back(std::make_unique<APF>(
                 juce::ParameterID(radiancefx::sequencer::targetPhaseParameterId(slot, bank), 1),
                 bankName + " Target " + juce::String(slot + 1) + " Phase",
-                juce::NormalisableRange<float>(0.0f, 1.0f, 1.0f / 360.0f), 0.0f,
+                juce::NormalisableRange<float>(0.0f, 1.0f, 0.0f), 0.0f,
                 targetPhaseAttributes));
         }
 
@@ -1041,12 +1138,12 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerGateShortLength", 1),
         "Sequencer Gate Short Length",
-        juce::NormalisableRange<float>(0.10f, 0.60f, 0.01f), 0.50f,
+        juce::NormalisableRange<float>(0.10f, 0.60f, 0.0f), 0.50f,
         targetDepthAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerGateLongLength", 1),
         "Sequencer Gate Long Length",
-        juce::NormalisableRange<float>(0.65f, 0.95f, 0.01f), 0.90f,
+        juce::NormalisableRange<float>(0.65f, 0.95f, 0.0f), 0.90f,
         targetDepthAttributes));
     for (int step = 0; step < radiancefx::sequencer::stepCount; ++step)
         layout.push_back(std::make_unique<APC>(
@@ -1065,7 +1162,7 @@ RadianceAudioProcessor::createParameterLayout()
     for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
         layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
-            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
+            juce::NormalisableRange<float>(1.0f, 100.0f, 0.0f), 2.0f, gateTimeAttributes));
 
     return { layout.begin(), layout.end() };
 }
@@ -1089,6 +1186,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     modulePower[8] = bind("phaseEnabled");
     modulePower[9] = bind("maximizeEnabled");
     modulePower[10] = bind("kickEnabled");
+    modulePower[11] = bind("drumsEnabled");
     raw.exciteAmount = bind("exciteAmount");
     raw.exciteFocus = bind("exciteFocus");
     raw.exciteMode = bind("exciteMode");
@@ -1173,6 +1271,8 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.phaseColour = bind("phaseColour");
     raw.phaseOffset = bind("phaseOffset");
     raw.phaseSpread = bind("phaseSpread");
+    raw.phaseSpacing = bind("phaseSpacing");
+    raw.phaseLowCut = bind("phaseLowCut");
     raw.phaseMode = bind("phaseMode");
     raw.maximizeAmount = bind("maximizeAmount");
     raw.maximizeCeiling = bind("maximizeCeiling");
@@ -1184,6 +1284,14 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.maximizeResponse = bind("maximizeResponse");
     raw.maximizeAdapt = bind("maximizeAdapt");
     raw.maximizeClipMix = bind("maximizeClipMix");
+    raw.maximizePump = bind("maximizePump");
+    raw.maximizeLink = bind("maximizeLink");
+    raw.maximizeTarget = bind("maximizeTarget");
+    raw.maximizeLook = bind("maximizeLook");
+    raw.maximizeOversampling = bind("maximizeOversampling");
+    raw.maximizeTruePeak = bind("maximizeTruePeak");
+    raw.maximizeTransientProtect = bind("maximizeTransientProtect");
+    raw.maximizeBassProtect = bind("maximizeBassProtect");
     raw.kickFrequency = bind("kickFrequency");
     raw.kickSub = bind("kickSub");
     raw.kickTail = bind("kickTail");
@@ -1202,6 +1310,15 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.kickClip = bind("kickClip");
     raw.kickWidth = bind("kickWidth");
     raw.kickMix = bind("kickMix");
+    raw.drumsPunch = bind("drumsPunch");
+    raw.drumsBody = bind("drumsBody");
+    raw.drumsSnap = bind("drumsSnap");
+    raw.drumsSizzle = bind("drumsSizzle");
+    raw.drumsRoom = bind("drumsRoom");
+    raw.drumsMix = bind("drumsMix");
+    raw.drumsAttack = bind("drumsAttack");
+    raw.drumsRelease = bind("drumsRelease");
+    raw.drumsSensitivity = bind("drumsSensitivity");
     raw.mix = bind(ParameterIds::mix);
     raw.output = bind(ParameterIds::output);
     raw.bypass = bind(ParameterIds::bypass);
@@ -1435,6 +1552,8 @@ bool RadianceAudioProcessor::isBusesLayoutSupported(
 void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     juce::ignoreUnused(samplesPerBlock);
+    maximizeQualityPrepared.store(false,std::memory_order_release);
+    maximizeQualityGeneration.fetch_add(1,std::memory_order_acq_rel);
     currentSampleRate = juce::jmax(1.0, sampleRate);
     const auto resetSmoother = [this](LinearSmoother& smoother, float value)
     {
@@ -1601,6 +1720,10 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(phaseOffset, juce::jlimit(-10.0f, 10.0f, load(raw.phaseOffset))
         * static_cast<float>(currentSampleRate * 0.001));
     resetSmoother(phaseSpread, juce::jlimit(0.0f, 1.0f, load(raw.phaseSpread) * 0.01f));
+    resetSmoother(phaseSpacing, juce::jlimit(0.0f, 2.0f, load(raw.phaseSpacing) * 0.01f));
+    lastPhaseLowCut = load(raw.phaseLowCut);
+    resetSmoother(phaseGuardPole, radiancefx::Phase::stereoGuardPole(lastPhaseLowCut, currentSampleRate));
+    resetSmoother(phaseGuardMix, radiancefx::Phase::stereoGuardMix(lastPhaseLowCut));
     const int phaseMode = juce::jlimit(0, static_cast<int>(radiancefx::Phase::count) - 1,
         static_cast<int>(std::lround(load(raw.phaseMode))));
     for (std::size_t i = 0; i < phaseModeWeights.size(); ++i)
@@ -1635,10 +1758,55 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(kickMix, load(raw.kickMix) * 0.01f);
     resetSmoother(kickEnhanceBlend, load(modulePower[10]) >= 0.5f
         && (load(raw.kickPressure) != 0.0f || load(raw.kickComp) != 0.0f || load(raw.kickPunch) != 0.0f || load(raw.kickClip) != 0.0f || load(raw.kickWidth) != 0.0f) ? 1.0f : 0.0f);
-    maximizer.prepare(currentSampleRate);
+    drums.prepare(currentSampleRate);
+    resetSmoother(drumsPunch, load(raw.drumsPunch) * 0.01f);
+    resetSmoother(drumsBody, load(raw.drumsBody) * 0.01f);
+    resetSmoother(drumsSnap, load(raw.drumsSnap) * 0.01f);
+    resetSmoother(drumsSizzle, load(raw.drumsSizzle) * 0.01f);
+    resetSmoother(drumsRoom, load(raw.drumsRoom) * 0.01f);
+    resetSmoother(drumsMix, load(raw.drumsMix) * 0.01f);
+    resetSmoother(drumsAttack, load(raw.drumsAttack) * 0.01f);
+    resetSmoother(drumsRelease, load(raw.drumsRelease) * 0.01f);
+    resetSmoother(drumsSensitivity, load(raw.drumsSensitivity) * 0.01f);
+    resetSmoother(drumsBlend, load(modulePower[11]) >= 0.5f
+        && (load(raw.drumsPunch) != 0.0f || load(raw.drumsBody) != 0.0f || load(raw.drumsSnap) != 0.0f || load(raw.drumsSizzle) != 0.0f || load(raw.drumsRoom) != 0.0f
+            || load(raw.drumsAttack) != 100.0f || load(raw.drumsRelease) != 100.0f) ? 1.0f : 0.0f);
+    auto initialPath=std::make_unique<radiancefx::quality::Path>();
+    initialPath->prepare(currentSampleRate,requestedMaximizeQuality());
+    const int initialLatency=initialPath->delay();
+    std::unique_ptr<radiancefx::quality::Path> oldPath,oldPendingPath;
+    {
+        const juce::ScopedLock lock(getCallbackLock());
+        oldPath=std::move(maximizePath);
+        oldPendingPath=std::move(pendingMaximizePath);
+        pendingMaximizeQuality.store(-1,std::memory_order_relaxed);
+        maximizePath=std::move(initialPath);
+        appliedMaximizeQuality.store(maximizePath->config(),std::memory_order_relaxed);
+    }
+    oldPath.reset();oldPendingPath.reset();
+    setLatencySamples(initialLatency);
+    lastQualityAudioMs.store(juce::Time::getMillisecondCounter(),std::memory_order_relaxed);
+    maximizeProtection.prepare(currentSampleRate);
+    maximizeMonitor.prepare(currentSampleRate);
+    maximizeMonitorRunning=maximizeProtectionRunning=false;
+    maximizeTruePeakReading.store(-120,std::memory_order_relaxed);
+    maximizeCrestReading.store(-120,std::memory_order_relaxed);
+    maximizeMatchReading.store(1,std::memory_order_relaxed);
+    resetSmoother(maximizeTransientProtect,load(raw.maximizeTransientProtect)*0.01f);
+    resetSmoother(maximizeBassProtect,load(raw.maximizeBassProtect)*0.01f);
+    maximizeLoudness.prepare(currentSampleRate);
+    maximizeLoudnessTarget.reset();
+    maximizeMeterRunning = maximizeTargetRunning = false;
+    maximizeMomentary.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+    maximizeShortTerm.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+    maximizeIntegrated.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+    resetSmoother(maximizePump, load(raw.maximizePump) * 0.01f);
+    resetSmoother(maximizeLink, load(raw.maximizeLink) * 0.01f);
+    resetSmoother(maximizeAutoGain, 1.0f);
+    resetSmoother(maximizeDelta, 0.0f);
     lastMaximizeAmount = juce::jlimit(0.0f, 1.0f, load(raw.maximizeAmount) * 0.01f);
     lastMaximizeCeiling = load(raw.maximizeCeiling);
-    resetSmoother(maximizeLevel, load(modulePower[9]) >= 0.5f && lastMaximizeAmount > 0.0f
+    resetSmoother(maximizeLevel, load(modulePower[9]) >= 0.5f && (lastMaximizeAmount > 0.0f || load(raw.maximizeTarget) > -31.0f)
         ? 1.0f : 0.0f);
     resetSmoother(maximizeDrive, radiancefx::Maximize::driveForAmount(lastMaximizeAmount));
     resetSmoother(maximizeCeiling, radiancefx::Maximize::ceilingGain(lastMaximizeCeiling));
@@ -1658,10 +1826,129 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     previousFrames = {};
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     sequencerGateEnvelopes.reset();
+    maximizeQualityPrepared.store(true,std::memory_order_release);
+}
+
+int RadianceAudioProcessor::requestedMaximizeQuality() const noexcept
+{
+    const int look = juce::jlimit(0,5,static_cast<int>(load(raw.maximizeLook)));
+    const int os = juce::jlimit(0,3,static_cast<int>(load(raw.maximizeOversampling)));
+    const int tp = juce::jlimit(0,1,static_cast<int>(load(raw.maximizeTruePeak)));
+    return look | (os << 3) | (tp << 5);
+}
+
+radiancefx::quality::MixedOutput RadianceAudioProcessor::processMaximizePaths(const radiancefx::quality::PathInput& in) noexcept
+{
+    radiancefx::quality::MixedOutput out;
+    if(pendingMaximizePath)
+    {
+        if(maximizeTransition.done())
+        {
+            out.a=pendingMaximizePath->process(in);
+            return out;
+        }
+        out.a=maximizePath->process(in);
+        out.b=pendingMaximizePath->process(in);
+        out.amount=maximizeTransition.next();
+    }
+    else if(maximizePath) out.a=maximizePath->process(in);
+    else
+    {
+        out.a.wet=out.a.localDry=in.wet;
+        out.a.globalDry=in.dry;out.a.final=in.final;
+    }
+    return out;
+}
+
+void RadianceAudioProcessor::serviceMaximizeQuality()
+{
+    if(!maximizeQualityPrepared.load(std::memory_order_acquire)) return;
+    int config=requestedMaximizeQuality();
+    const bool pending=pendingMaximizeQuality.load(std::memory_order_relaxed)>=0;
+    if(!pending && config==getAppliedMaximizeQuality())
+    {
+        if(!midiCaptureEnabled.load(std::memory_order_acquire)&&getTimerInterval()!=250)startTimer(250);
+        return;
+    }
+
+    // The callback lock is only held for small pointer/state hand-offs.
+    // FIR preparation and allocations are outside it and off the audio thread.
+    const auto idle=[this]
+    {
+        return juce::Time::getMillisecondCounter()-lastQualityAudioMs.load(std::memory_order_relaxed)>150u;
+    };
+    std::unique_ptr<radiancefx::quality::Path> retired;
+    int notifyLatency=-1;
+    unsigned notifyGeneration=0;
+    if(pending)
+    {
+        {
+            const juce::ScopedLock lock(getCallbackLock());
+            if(!maximizeQualityPrepared.load(std::memory_order_acquire)) return;
+            if(pendingMaximizePath && (maximizeTransition.done()||idle()))
+            {
+                retired=std::move(maximizePath);
+                maximizePath=std::move(pendingMaximizePath);
+                appliedMaximizeQuality.store(maximizePath->config(),std::memory_order_relaxed);
+                pendingMaximizeQuality.store(-1,std::memory_order_relaxed);
+                notifyLatency=maximizePath->delay();
+                notifyGeneration=maximizeQualityGeneration.load(std::memory_order_acquire);
+            }
+        }
+        // JUCE notifies the host of the new latency; do not hold the audio
+        // callback lock during a host notification.
+        if(notifyLatency>=0)
+        {
+            if(notifyGeneration==maximizeQualityGeneration.load(std::memory_order_acquire))setLatencySamples(notifyLatency);
+            if(!midiCaptureEnabled.load(std::memory_order_acquire)) startTimer(250);
+            retired.reset();
+        }
+        else return;
+    }
+    // Coalesce rapid changes: always build the latest requested selection
+    // after any prior transition has committed.
+    config=requestedMaximizeQuality();
+    if(config==getAppliedMaximizeQuality())return;
+    double sr=0;
+    unsigned generation=0;
+    {
+        const juce::ScopedLock lock(getCallbackLock());
+        if(!maximizeQualityPrepared.load(std::memory_order_acquire)||pendingMaximizePath)return;
+        sr=currentSampleRate;
+        generation=maximizeQualityGeneration.load(std::memory_order_acquire);
+    }
+    auto replacement=std::make_unique<radiancefx::quality::Path>();
+    replacement->prepare(sr,config);
+    notifyLatency=-1;
+    {
+        const juce::ScopedLock lock(getCallbackLock());
+        if(!maximizeQualityPrepared.load(std::memory_order_acquire)||
+           generation!=maximizeQualityGeneration.load(std::memory_order_acquire)||pendingMaximizePath)return;
+        if(idle())
+        {
+            retired=std::move(maximizePath);
+            maximizePath=std::move(replacement);
+            appliedMaximizeQuality.store(config,std::memory_order_relaxed);
+            notifyLatency=maximizePath->delay();
+        }
+        else
+        {
+            maximizeTransition.begin(sr,replacement->delay());
+            pendingMaximizePath=std::move(replacement);
+            pendingMaximizeQuality.store(config,std::memory_order_relaxed);
+        }
+    }
+    if(notifyLatency>=0)
+    {
+        if(generation==maximizeQualityGeneration.load(std::memory_order_acquire))setLatencySamples(notifyLatency);
+    }
+    else if(!isTimerRunning()||getTimerInterval()>17)startTimerHz(60);
 }
 
 void RadianceAudioProcessor::releaseResources()
 {
+    maximizeQualityPrepared.store(false,std::memory_order_release);
+    maximizeQualityGeneration.fetch_add(1,std::memory_order_acq_rel);
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
 }
 
@@ -1673,13 +1960,31 @@ float RadianceAudioProcessor::sanitiseSample(float sample, float limit) noexcept
 void RadianceAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     captureMidiCC(midi);
-    juce::AudioProcessor::processBlockBypassed(buffer, midi);
+    lastQualityAudioMs.store(juce::Time::getMillisecondCounter(),std::memory_order_relaxed);
+    if ((!maximizePath || maximizePath->delay()==0) && !pendingMaximizePath)
+    {
+        juce::AudioProcessor::processBlockBypassed(buffer,midi);
+        return;
+    }
+    if(buffer.getNumChannels()==0)return;
+    auto* l=buffer.getWritePointer(0);
+    auto* r=buffer.getNumChannels()>1?buffer.getWritePointer(1):nullptr;
+    for(int i=0;i<buffer.getNumSamples();++i)
+    {
+        radiancefx::quality::PathInput in;
+        in.dry=in.wet={l[i],r?r[i]:l[i]};
+        in.stereo=r!=nullptr;
+        const auto out=processMaximizePaths(in).bypass();
+        l[i]=out.l;if(r)r[i]=out.r;
+    }
+    lastQualityAudioMs.store(juce::Time::getMillisecondCounter(),std::memory_order_relaxed);
 }
 
 void RadianceAudioProcessor::processBlock(
     juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     captureMidiCC(midi);
+    lastQualityAudioMs.store(juce::Time::getMillisecondCounter(),std::memory_order_relaxed);
     juce::ScopedNoDenormals noDenormals;
     const int sampleCount = buffer.getNumSamples();
     const int hostChannels = buffer.getNumChannels();
@@ -2163,6 +2468,16 @@ void RadianceAudioProcessor::processBlock(
         * static_cast<float>(currentSampleRate * 0.001));
     phaseSpread.setTargetValue(juce::jlimit(0.0f, 1.0f,
         sequenced(radiancefx::sequencer::phaseSpreadTargetChoice, raw.phaseSpread) * 0.01f));
+    phaseSpacing.setTargetValue(juce::jlimit(0.0f, 2.0f,
+        sequenced(radiancefx::sequencer::phaseSpacingTargetChoice, raw.phaseSpacing) * 0.01f));
+    const float phaseLowCutTarget = juce::jlimit(0.0f, 600.0f,
+        sequenced(radiancefx::sequencer::phaseLowCutTargetChoice, raw.phaseLowCut));
+    if (phaseLowCutTarget != lastPhaseLowCut)
+    {
+        lastPhaseLowCut = phaseLowCutTarget;
+        phaseGuardPole.setTargetValue(radiancefx::Phase::stereoGuardPole(lastPhaseLowCut, currentSampleRate));
+        phaseGuardMix.setTargetValue(radiancefx::Phase::stereoGuardMix(lastPhaseLowCut));
+    }
     const float kickFrequencyTarget = juce::jlimit(25.0f, 150.0f,
         sequenced(radiancefx::sequencer::kickFrequencyTargetChoice, raw.kickFrequency));
     kickFrequency.setTargetValue(kickFrequencyTarget);
@@ -2220,9 +2535,61 @@ void RadianceAudioProcessor::processBlock(
     kickMix.setTargetValue(kickMixTarget);
     kickEnhanceBlend.setTargetValue(load(modulePower[10]) >= 0.5f
         && (kickPressureTarget != 0.0f || kickCompTarget != 0.0f || kickPunchTarget != 0.0f || kickClipTarget != 0.0f || kickWidthTarget != 0.0f) ? 1.0f : 0.0f);
+    const float drumsPunchTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsPunchTargetChoice, raw.drumsPunch) * 0.01f);
+    drumsPunch.setTargetValue(drumsPunchTarget);
+    const float drumsBodyTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsBodyTargetChoice, raw.drumsBody) * 0.01f);
+    drumsBody.setTargetValue(drumsBodyTarget);
+    const float drumsSnapTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsSnapTargetChoice, raw.drumsSnap) * 0.01f);
+    drumsSnap.setTargetValue(drumsSnapTarget);
+    const float drumsSizzleTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsSizzleTargetChoice, raw.drumsSizzle) * 0.01f);
+    drumsSizzle.setTargetValue(drumsSizzleTarget);
+    const float drumsRoomTarget = juce::jlimit(-1.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsRoomTargetChoice, raw.drumsRoom) * 0.01f);
+    drumsRoom.setTargetValue(drumsRoomTarget);
+    const float drumsMixTarget = juce::jlimit(0.0f, 1.0f,
+        sequenced(radiancefx::sequencer::drumsMixTargetChoice, raw.drumsMix) * 0.01f);
+    drumsMix.setTargetValue(drumsMixTarget);
+    const float drumsAttackTarget = juce::jlimit(0.25f, 4.0f,
+        sequenced(radiancefx::sequencer::drumsAttackTargetChoice, raw.drumsAttack) * 0.01f);
+    const float drumsReleaseTarget = juce::jlimit(0.25f, 4.0f,
+        sequenced(radiancefx::sequencer::drumsReleaseTargetChoice, raw.drumsRelease) * 0.01f);
+    drumsAttack.setTargetValue(drumsAttackTarget);
+    drumsRelease.setTargetValue(drumsReleaseTarget);
+    drumsSensitivity.setTargetValue(juce::jlimit(0.25f, 2.0f,
+        sequenced(radiancefx::sequencer::drumsSensitivityTargetChoice, raw.drumsSensitivity) * 0.01f));
+    drumsBlend.setTargetValue(load(modulePower[11]) >= 0.5f
+        && (drumsPunchTarget != 0.0f || drumsBodyTarget != 0.0f || drumsSnapTarget != 0.0f || drumsSizzleTarget != 0.0f || drumsRoomTarget != 0.0f
+            || drumsAttackTarget != 1.0f || drumsReleaseTarget != 1.0f) ? 1.0f : 0.0f);
     const float maximizeTargetAmount = juce::jlimit(0.0f, 1.0f,
         sequenced(radiancefx::sequencer::maximizeAmountTargetChoice, raw.maximizeAmount) * 0.01f);
-    maximizeLevel.setTargetValue(load(modulePower[9]) >= 0.5f && maximizeTargetAmount > 0.0f
+    const float maximizeTargetLufs = juce::jlimit(-31.0f, -6.0f, sequenced(
+        radiancefx::sequencer::maximizeTargetTargetChoice, raw.maximizeTarget));
+    const bool autoMaximize = isModulePowered(9) && maximizeTargetLufs > -30.5f;
+    maximizePump.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(
+        radiancefx::sequencer::maximizePumpTargetChoice, raw.maximizePump) * 0.01f));
+    maximizeLink.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
+        radiancefx::sequencer::maximizeLinkTargetChoice, raw.maximizeLink) * 0.01f));
+    if (!autoMaximize && maximizeTargetRunning)
+    {
+        maximizeLoudnessTarget.reset();
+        maximizeAutoGain.setTargetValue(1.0f);
+    }
+    maximizeTargetRunning = autoMaximize;
+    maximizeTransientProtect.setTargetValue(juce::jlimit(0.0f,1.0f,sequenced(
+        radiancefx::sequencer::maximizeTransientProtectTargetChoice,raw.maximizeTransientProtect)*0.01f));
+    maximizeBassProtect.setTargetValue(juce::jlimit(0.0f,1.0f,sequenced(
+        radiancefx::sequencer::maximizeBassProtectTargetChoice,raw.maximizeBassProtect)*0.01f));
+    if (!isModulePowered(9))
+    {
+        maximizeDeltaRequested.store(false,std::memory_order_relaxed);
+        maximizeMatchRequested.store(false,std::memory_order_relaxed);
+    }
+    maximizeDelta.setTargetValue(isModulePowered(9) && getMaximizeDeltaMonitor() ? 1.0f : 0.0f);
+    maximizeLevel.setTargetValue(load(modulePower[9]) >= 0.5f && (maximizeTargetAmount > 0.0f || autoMaximize)
         ? 1.0f : 0.0f);
     if (maximizeTargetAmount != lastMaximizeAmount)
     {
@@ -2286,25 +2653,25 @@ void RadianceAudioProcessor::processBlock(
     { return level.isSmoothing() || level.getCurrentValue() > 0.000001f; };
     const bool exciteActive = active(exciteLevel);
     bool captureExcite = exciteDisplayCapture.beginBlock(
-        exciteDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
+        exciteDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(0), currentSampleRate, activeChannels > 1);
     const bool bassActive = active(bassLevel);
     bool captureBass = bassDisplayCapture.beginBlock(
-        bassDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        bassDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(1), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::bassWindowLength(currentSampleRate));
     const bool airActive = active(airLevel);
     bool captureAir = airDisplayCapture.beginBlock(
-        airDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
+        airDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(2), currentSampleRate, activeChannels > 1);
     const bool warmthActive = active(warmthLevel);
     bool captureWarmth = warmthDisplayCapture.beginBlock(
-        warmthDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        warmthDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(3), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::warmthWindowLength(currentSampleRate));
     const bool presenceActive = active(presenceLevel);
     bool capturePresence = presenceDisplayCapture.beginBlock(
-        presenceDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        presenceDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(4), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::presenceWindowLength(currentSampleRate));
     const bool spectralActive = active(spectralLevel);
     bool captureSpectral = spectralDisplayCapture.beginBlock(
-        spectralDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        spectralDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(5), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::spectralWindowLength(currentSampleRate));
     // Transient controls are bipolar: reductions are active too.
     const auto transientNonNeutral = [this]() noexcept
@@ -2315,12 +2682,12 @@ void RadianceAudioProcessor::processBlock(
     };
     const bool transientActive = transientNonNeutral();
     bool captureTransient = transientDisplayCapture.beginBlock(
-        transientDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
+        transientDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(6), currentSampleRate, activeChannels > 1);
     const auto stereoNonNeutral = [this]() noexcept
     { return stereoWidth.isSmoothing() || std::abs(stereoWidth.getCurrentValue()) > 0.000001f; };
     const bool stereoActive = activeChannels > 1 && stereoNonNeutral();
     bool captureStereo = stereoDisplayCapture.beginBlock(
-        stereoDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
+        stereoDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(7), currentSampleRate, activeChannels > 1);
     const bool phaseActive = active(phaseLevel)
         && (activeChannels > 1 || active(phaseModeWeights[radiancefx::Phase::rotation])
             || active(phaseModeWeights[radiancefx::Phase::contour])
@@ -2329,8 +2696,24 @@ void RadianceAudioProcessor::processBlock(
     const bool kickToneActive = active(kickToneBlend);
     const bool kickEnhanceActive = active(kickEnhanceBlend);
     const bool anyKickActive = kickActive || kickToneActive || kickEnhanceActive;
+    const bool drumsActive = active(drumsBlend);
+    bool captureDrums = drumsDisplayCapture.beginBlock(
+        drumsDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(11), currentSampleRate, activeChannels > 1);
+    if (!drumsActive)
+    {
+        drumsBlend.skip(sampleCount);
+        drumsPunch.skip(sampleCount);
+        drumsBody.skip(sampleCount);
+        drumsSnap.skip(sampleCount);
+        drumsSizzle.skip(sampleCount);
+        drumsRoom.skip(sampleCount);
+        drumsMix.skip(sampleCount);
+        drumsAttack.skip(sampleCount);
+        drumsRelease.skip(sampleCount);
+        drumsSensitivity.skip(sampleCount);
+    }
     bool captureKick = kickDisplayCapture.beginBlock(
-        kickDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1,
+        kickDisplayEnabled.load(std::memory_order_relaxed) && (isModulePowered(10) || kickFindCaptureRequested.load(std::memory_order_relaxed)), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::bassWindowLength(currentSampleRate));
     if (!kickActive)
     {
@@ -2365,7 +2748,7 @@ void RadianceAudioProcessor::processBlock(
     if (!anyKickActive) kickMix.skip(sampleCount);
     const bool maximizeActive = active(maximizeLevel);
     bool captureMaximize = maximizeDisplayCapture.beginBlock(
-        maximizeDisplayEnabled.load(std::memory_order_relaxed), currentSampleRate, activeChannels > 1);
+        maximizeDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(9), currentSampleRate, activeChannels > 1);
     if (!exciteActive)
     {
         excitePole.skip(sampleCount);
@@ -2471,11 +2854,49 @@ void RadianceAudioProcessor::processBlock(
         phaseColour.skip(sampleCount);
         phaseOffset.skip(sampleCount);
         phaseSpread.skip(sampleCount);
+        phaseSpacing.skip(sampleCount);
+        phaseGuardPole.skip(sampleCount);
+        phaseGuardMix.skip(sampleCount);
         for (auto& weight : phaseModeWeights) weight.skip(sampleCount);
         if (activeChannels < 2) phaseFx.reset();
     }
+    const bool monitorMaximize = maximizeDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(9);
+    const bool matchMaximize = monitorMaximize && getMaximizeMatchMonitor() && !getMaximizeDeltaMonitor();
+    if (monitorMaximize && !maximizeMonitorRunning) maximizeMonitor.resetMeasurement();
+    if (monitorMaximize != maximizeMonitorRunning)
+    {
+        maximizeTruePeakReading.store(-120,std::memory_order_relaxed);
+        maximizeCrestReading.store(-120,std::memory_order_relaxed);
+        maximizeMatchReading.store(1,std::memory_order_relaxed);
+        maximizeMonitorRunning=monitorMaximize;
+    }
+    const bool protectMaximize = maximizeActive && (active(maximizeTransientProtect) || active(maximizeBassProtect));
+    if (protectMaximize != maximizeProtectionRunning)
+    {
+        maximizeProtection.reset();
+        maximizeProtectionRunning=protectMaximize;
+    }
+    const bool meterMaximize = monitorMaximize || autoMaximize;
+    if (meterMaximize != maximizeMeterRunning)
+    {
+        maximizeLoudness.reset();
+        maximizeMeterRunning = meterMaximize;
+        maximizeMomentary.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+        maximizeShortTerm.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+        maximizeIntegrated.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+    }
+    if (maximizeLoudnessReset.exchange(false, std::memory_order_relaxed))
+    {
+        maximizeLoudness.resetIntegrated();
+        maximizeIntegrated.store(radiancefx::loudness::unavailable, std::memory_order_relaxed);
+    }
     if (!maximizeActive)
     {
+        maximizeTransientProtect.skip(sampleCount);
+        maximizeBassProtect.skip(sampleCount);
+        maximizePump.skip(sampleCount);
+        maximizeLink.skip(sampleCount);
+        maximizeAutoGain.skip(sampleCount);
         maximizeLevel.skip(sampleCount);
         maximizeDrive.skip(sampleCount);
         maximizeCeiling.skip(sampleCount);
@@ -2569,6 +2990,21 @@ void RadianceAudioProcessor::processBlock(
         }
         if (captureKick)
             captureKick = kickDisplayCapture.push(kickInputL, kickInputR, effectInputL, effectInputR);
+        const float drumsInputL = effectInputL, drumsInputR = effectInputR;
+        if (drumsActive)
+        {
+            const float blend = drumsBlend.getNextValue();
+            const radiancefx::Drums::Settings settings {
+                drumsPunch.getNextValue(), drumsBody.getNextValue(), drumsSnap.getNextValue(),
+                drumsSizzle.getNextValue(), drumsRoom.getNextValue(),
+                blend * drumsMix.getNextValue(),
+                drumsAttack.getNextValue(), drumsRelease.getNextValue(), drumsSensitivity.getNextValue()
+            };
+            if (blend > 0.000001f)
+                drums.process(effectInputL, effectInputR, right != nullptr, settings);
+        }
+        if (captureDrums)
+            captureDrums = drumsDisplayCapture.push(drumsInputL, drumsInputR, effectInputL, effectInputR);
         // EXCITE is active only when its independent LED and amount allow it.
         // A 20 ms gain ramp keeps enable/disable and automation transitions smooth.
         float wetL = effectInputL;
@@ -2747,7 +3183,8 @@ void RadianceAudioProcessor::processBlock(
             const radiancefx::Phase::Settings settings {
                 phaseLevel.getNextValue(), phaseTuning.getNextValue(), phaseDamping.getNextValue(),
                 phaseStages.getNextValue(), phaseColour.getNextValue(), phaseOffset.getNextValue(),
-                phaseSpread.getNextValue()
+                phaseSpread.getNextValue(), phaseSpacing.getNextValue(),
+                phaseGuardPole.getNextValue(), phaseGuardMix.getNextValue()
             };
             radiancefx::Phase::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
@@ -2755,51 +3192,67 @@ void RadianceAudioProcessor::processBlock(
             if (settings.amount > 0.000001f)
                 phaseFx.process(wetL, wetR, right != nullptr, settings, weights);
         }
-        const float maximizeInputL = wetL, maximizeInputR = wetR;
-        float maximizeGainRatio = 1.0f;
-        if (maximizeActive)
+        radiancefx::quality::PathInput maxInput;
+        maxInput.wet={wetL,wetR};maxInput.dry={dryL,dryR};
+        maxInput.stereo=right!=nullptr;maxInput.measure=captureMaximize;
+        if(maximizeActive)
         {
-            const float blend = maximizeLevel.getNextValue();
-            const float drive = maximizeDrive.getNextValue();
-            const float ceiling = maximizeCeiling.getNextValue();
-            const radiancefx::Maximize::Settings controls {
-                maximizeReleaseCoefficient.getNextValue(), maximizeHoldSamples.getNextValue(), maximizeKnee.getNextValue(),
-                maximizeDensity.getNextValue(), maximizeResponse.getNextValue(), maximizeAdapt.getNextValue(), maximizeClipMix.getNextValue()
+            maxInput.blend=maximizeLevel.getNextValue();
+            const float baseDrive=maximizeDrive.getNextValue(), autoGain=maximizeAutoGain.getNextValue();
+            maxInput.requestedDrive=juce::jlimit(0.25f,15.848932f,baseDrive*autoGain);
+            const float transProtect=maximizeTransientProtect.getNextValue(),bassProtect=maximizeBassProtect.getNextValue();
+            maxInput.drive=protectMaximize?maximizeProtection.process({wetL,wetR},maxInput.requestedDrive,transProtect,bassProtect):maxInput.requestedDrive;
+            const float pump=maximizePump.getNextValue();
+            maxInput.linkage=maximizeLink.getNextValue();
+            maxInput.ceiling=maximizeCeiling.getNextValue();
+            const float release=maximizeReleaseCoefficient.getNextValue();
+            maxInput.settings={
+                (std::min)(1.0f,release*(1.0f+(pump<0.0f?0.75f:3.0f)*pump)),maximizeHoldSamples.getNextValue(),maximizeKnee.getNextValue(),
+                maximizeDensity.getNextValue(),maximizeResponse.getNextValue(),maximizeAdapt.getNextValue(),maximizeClipMix.getNextValue()
             };
-            radiancefx::Maximize::Weights weights {};
-            for (std::size_t i = 0; i < weights.size(); ++i)
-                weights[i] = maximizeModeWeights[i].getNextValue();
-            if (blend > 0.000001f)
-            {
-                const float appliedGain = maximizer.process(wetL, wetR, right != nullptr, drive, ceiling, blend, controls, weights);
-                if (captureMaximize)
-                    maximizeGainRatio = appliedGain / (1.0f + blend * (drive - 1.0f));
-            }
+            for(std::size_t i=0;i<maxInput.weights.size();++i)maxInput.weights[i]=maximizeModeWeights[i].getNextValue();
         }
-        if (captureMaximize)
-            captureMaximize = maximizeDisplayCapture.push(maximizeInputL, maximizeInputR, wetL, wetR, maximizeGainRatio);
-        wetL *= gateGains[1];
-        wetR *= gateGains[1];
-        const float mix = mixValue.getNextValue();
-        const float gain = outputGainValue.getNextValue();
-        float processedL = gain * (dryL * (1.0f - mix) + wetL * mix);
-        float processedR = gain * (dryR * (1.0f - mix) + wetR * mix);
-        processedL *= gateGains[2];
-        processedR *= gateGains[2];
-        const float bypass = bypassValue.getNextValue();
-        left[sample] = sanitiseSample(
-            processedL + (dryL - processedL) * bypass, 64.0f);
-        if (right != nullptr)
-            right[sample] = sanitiseSample(
-                processedR + (dryR - processedR) * bypass, 64.0f);
+        const float requestedDelta=maximizeDelta.getNextValue();
+        const float requestedMix=mixValue.getNextValue();
+        const float requestedGain=outputGainValue.getNextValue();
+        const float requestedBypass=bypassValue.getNextValue();
+        maxInput.final={gateGains[1],gateGains[2],requestedMix,requestedGain,requestedBypass,requestedDelta};
+        const auto maxOutput=processMaximizePaths(maxInput);
+        const auto maxLocalInput=maxOutput.localInput(),maxLocalOutput=maxOutput.localOutput();
+        const float maximizeInputL=maxLocalInput.l,maximizeInputR=maxLocalInput.r;
+        wetL=maxLocalOutput.l;wetR=maxLocalOutput.r;
+        if (meterMaximize && maximizeLoudness.push(wetL, wetR, right != nullptr))
+        {
+            const auto loudness = maximizeLoudness.values();
+            maximizeMomentary.store(loudness.momentary, std::memory_order_relaxed);
+            maximizeShortTerm.store(loudness.shortTerm, std::memory_order_relaxed);
+            maximizeIntegrated.store(loudness.integrated, std::memory_order_relaxed);
+            if (autoMaximize)
+                maximizeAutoGain.setTargetValue(maximizeLoudnessTarget.update(maximizeTargetLufs, loudness));
+        }
+        if (monitorMaximize && maximizeMonitor.push({maximizeInputL,maximizeInputR},{wetL,wetR},right!=nullptr))
+        {
+            const auto reading=maximizeMonitor.values();
+            maximizeTruePeakReading.store(reading.truePeak,std::memory_order_relaxed);
+            maximizeCrestReading.store(reading.crest,std::memory_order_relaxed);
+            maximizeMatchReading.store(reading.match,std::memory_order_relaxed);
+        }
+        if(captureMaximize)
+            captureMaximize=maximizeDisplayCapture.push(maximizeInputL,maximizeInputR,wetL,wetR,maxOutput.gainRatio());
+        float match=1;
+        if(matchMaximize||maximizeMonitor.fading())match=maximizeMonitor.nextGain(matchMaximize);
+        const auto output=maxOutput.render(match);
+        left[sample]=sanitiseSample(output.l,64.0f);
+        if(right)right[sample]=sanitiseSample(output.r,64.0f);
     }
     // The analytical Phase graph follows effective sequenced controls while
     // visible. Publish only when needed, outside the sample loop.
     if (phaseDisplayEnabled.load(std::memory_order_relaxed) && load(modulePower[8]) >= 0.5f)
     {
-        const std::array<float, 8> values { phaseLevel.getCurrentValue(), phaseTuning.getCurrentValue(),
+        const std::array<float, 11> values { phaseLevel.getCurrentValue(), phaseTuning.getCurrentValue(),
             phaseDamping.getCurrentValue(), phaseStages.getCurrentValue(), phaseColour.getCurrentValue(),
-            phaseOffset.getCurrentValue(), phaseSpread.getCurrentValue(), static_cast<float>(phaseMode) };
+            phaseOffset.getCurrentValue(), phaseSpread.getCurrentValue(), static_cast<float>(phaseMode),
+            phaseSpacing.getCurrentValue(), phaseGuardPole.getCurrentValue(), phaseGuardMix.getCurrentValue() };
         phaseDisplayGeneration.fetch_add(1u, std::memory_order_acq_rel);
         for (std::size_t i = 0; i < values.size(); ++i)
             phaseDisplayValues[i].store(values[i], std::memory_order_relaxed);
@@ -2834,9 +3287,14 @@ void RadianceAudioProcessor::processBlock(
         kickTone.reset();
     if (kickEnhanceActive && !active(kickEnhanceBlend))
         kickEnhance.reset();
+    if (drumsActive && !active(drumsBlend))
+        drums.reset();
     if (maximizeActive && !active(maximizeLevel))
-        maximizer.reset();
-
+    {
+        if(maximizePath)maximizePath->resetCore();
+        if(pendingMaximizePath)pendingMaximizePath->resetCore();
+    }
+    lastQualityAudioMs.store(juce::Time::getMillisecondCounter(),std::memory_order_relaxed);
 }
 
 void RadianceAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
@@ -2858,7 +3316,7 @@ void RadianceAudioProcessor::setStateInformation(const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName("RadianceParameters"))
         return;
     auto state = juce::ValueTree::fromXml(*xml);
-    // The compatibility helper intentionally reconstructs the parameter tree.
+    // The state validator reconstructs the parameter tree.
     // Capture navigation separately and do not inject it into APVTS/presets.
     double effectPage = getInstanceEffectPage();
     double enhancePage = getInstanceKickEnhancePage() ? 1.0 : 0.0;
@@ -2867,7 +3325,7 @@ void RadianceAudioProcessor::setStateInformation(const void* data, int size)
         && effectPage < static_cast<double>(modulePower.size());
     const bool validEnhancePage = dca::presetState::number(state.getProperty("instanceKickEnhancePage"), enhancePage)
         && (enhancePage == 0.0 || enhancePage == 1.0);
-    if (completeCompatibleState(state, true).failed())
+    if (validateAndPrepareState(state, true).failed())
         return;
     if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);

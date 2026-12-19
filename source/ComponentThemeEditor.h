@@ -31,7 +31,7 @@ inline void textAt(juce::Graphics& g, const juce::String& text, Rect b, juce::Co
 {
     g.setColour(c);
     g.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
-    g.drawFittedText(text,b,align,1);
+    g.drawFittedText(text,b,align,1,1.0f);
 }
 inline void panelAt(juce::Graphics& g,Rect b,const Palette& p,Role role=panel,float radius=5.f)
 {

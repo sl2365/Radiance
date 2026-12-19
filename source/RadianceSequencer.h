@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 127> targets
+inline constexpr std::array<TargetInfo, 143> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -197,7 +197,23 @@ inline constexpr std::array<TargetInfo, 127> targets
     { "kickPunch", "Kick Punch" },
     { "kickClip", "Kick Clip" },
     { "kickWidth", "Kick Width" },
-    { "kickMix", "Kick Mix" }
+    { "kickMix", "Kick Mix" },
+    { "phaseSpacing", "Phase Spacing" },
+    { "phaseLowCut", "Phase Low Cut" },
+    { "drumsPunch", "Drums Punch" },
+    { "drumsBody", "Drums Body" },
+    { "drumsSnap", "Drums Snap" },
+    { "drumsSizzle", "Drums Sizzle" },
+    { "drumsRoom", "Drums Room" },
+    { "drumsMix", "Drums Mix" },
+    { "drumsAttack", "Drums Attack" },
+    { "drumsRelease", "Drums Release" },
+    { "drumsSensitivity", "Drums Sensitivity" },
+    { "maximizePump", "Maximize Pump" },
+    { "maximizeLink", "Maximize Link" },
+    { "maximizeTarget", "Maximize Target" },
+    { "maximizeTransientProtect", "Maximize Transient Protection" },
+    { "maximizeBassProtect", "Maximize Bass Protection" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -315,6 +331,22 @@ inline constexpr int kickPunchTargetChoice = 124;
 inline constexpr int kickClipTargetChoice = 125;
 inline constexpr int kickWidthTargetChoice = 126;
 inline constexpr int kickMixTargetChoice = 127;
+inline constexpr int phaseSpacingTargetChoice = 128;
+inline constexpr int phaseLowCutTargetChoice = 129;
+inline constexpr int drumsPunchTargetChoice = 130;
+inline constexpr int drumsBodyTargetChoice = 131;
+inline constexpr int drumsSnapTargetChoice = 132;
+inline constexpr int drumsSizzleTargetChoice = 133;
+inline constexpr int drumsRoomTargetChoice = 134;
+inline constexpr int drumsMixTargetChoice = 135;
+inline constexpr int drumsAttackTargetChoice = 136;
+inline constexpr int drumsReleaseTargetChoice = 137;
+inline constexpr int drumsSensitivityTargetChoice = 138;
+inline constexpr int maximizePumpTargetChoice = 139;
+inline constexpr int maximizeLinkTargetChoice = 140;
+inline constexpr int maximizeTargetTargetChoice = 141;
+inline constexpr int maximizeTransientProtectTargetChoice = 142;
+inline constexpr int maximizeBassProtectTargetChoice = 143;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

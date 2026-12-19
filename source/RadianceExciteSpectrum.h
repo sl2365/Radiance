@@ -45,7 +45,19 @@ class CaptureT
 public:
     bool beginBlock(bool visible, double sr, bool stereo, std::size_t windowLength = Capacity) noexcept
     {
-        if (!visible) { position = 0; return false; }
+        if (!visible)
+        {
+            if (wasVisible) { ++session; visibleSession.store(session, std::memory_order_release); }
+            wasVisible = false;
+            position = 0;
+            return false;
+        }
+        if (!wasVisible)
+        {
+            ++session;
+            visibleSession.store(session, std::memory_order_release);
+            wasVisible = true;
+        }
         if (ready.load(std::memory_order_acquire)) return false;
         if (position == 0 || frame.sampleRate != sr || frame.stereo != stereo || frame.length != windowLength)
         {
@@ -67,12 +79,18 @@ public:
         }
         if (++position != frame.length) return true;
         position = 0;
+        frameSession = session;
         ready.store(true, std::memory_order_release);
         return false;
     }
     bool read(FrameT<Capacity>& destination) noexcept
     {
         if (!ready.load(std::memory_order_acquire)) return false;
+        if (frameSession != visibleSession.load(std::memory_order_acquire))
+        {
+            ready.store(false, std::memory_order_release);
+            return false;
+        }
         destination.sampleRate = frame.sampleRate;
         destination.stereo = frame.stereo;
         destination.length = frame.length;
@@ -81,13 +99,17 @@ public:
             std::copy_n(frame.input[c].begin(), frame.length, destination.input[c].begin());
             std::copy_n(frame.added[c].begin(), frame.length, destination.added[c].begin());
         }
+        const bool current = frameSession == visibleSession.load(std::memory_order_acquire);
         ready.store(false, std::memory_order_release);
-        return true;
+        return current;
     }
 private:
     FrameT<Capacity> frame {};
     std::atomic<bool> ready { false };
     std::size_t position = 0;
+    bool wasVisible = false;
+    std::uint32_t session = 0, frameSession = 0;
+    std::atomic<std::uint32_t> visibleSession { 0 };
 };
 
 // Continuous bass capture with overlapping analysis windows. The audio

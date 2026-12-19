@@ -122,6 +122,8 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
         g.fillEllipse(ledBounds.reduced(2.5f));
     }
 
+    if (button.getButtonText().isEmpty()) return;
+
     g.setColour(button.isEnabled()
         ? button.findColour(juce::ToggleButton::textColourId)
         : ink(textColour()).darker(0.35f));
@@ -129,6 +131,6 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
     const int textX = juce::roundToInt(centre.x + diameter * 0.5f + 5.0f);
     g.drawFittedText(button.getButtonText(), textX, 0,
                      juce::jmax(0, button.getWidth() - textX), button.getHeight(),
-                     juce::Justification::centredLeft, 1);
+                     juce::Justification::centredLeft, 1, 1.0f);
 }
 }

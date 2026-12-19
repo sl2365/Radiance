@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Radiance_artefacts\Release\VST3\Radiance.vst3\Con
 set "FINAL_PLUGIN=%DIST_DIR%\Radiance.vst3"
 
 echo.
-echo Radiance 64-bit VST3 - v0.1.30 Build
+echo Radiance 64-bit VST3 - v1.46.4 Build
 echo ======================================
 echo.
 
@@ -41,7 +41,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h RadianceSequencer.h RadianceExciter.h RadianceExciteSpectrum.h RadianceBass.h RadianceAir.h RadianceWarmth.h RadiancePresence.h RadianceSpectral.h RadianceTransient.h RadianceStereo.h RadiancePhase.h RadiancePhasePlot.h SortedChoiceAttachment.h RadianceMaximize.h SequencerTargetOwnership.h MidiLearnIcon.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h RadianceSequencer.h RadianceExciter.h RadianceExciteSpectrum.h RadianceBass.h RadianceAir.h RadianceWarmth.h RadiancePresence.h RadianceSpectral.h RadianceTransient.h RadianceStereo.h RadiancePhase.h RadiancePhasePlot.h SortedChoiceAttachment.h RadianceMaximize.h RadianceMasteringDynamics.h RadianceMaximizeQuality.h RadianceMaximizeLive.h RadianceMaximizeRefinement.h RadianceLoudness.h SequencerTargetOwnership.h MidiLearnIcon.h CompactRadioStyle.h ComponentThemeEditor.h InterfaceStateLogic.h PresetStateCompatibility.h RadianceDrums.h RadianceKick.h RadianceKickEnhance.h RadianceKickPitch.h RadianceKickTone.h RadianceMaximizeDisplay.h RadianceMaximizeMeterLayout.h RadianceStereoDisplay.h RadianceTransientDisplay.h SharedHeaderLayout.h SharedThemeStore.h ThemeBackdrop.h ThemePalette.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo

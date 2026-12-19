@@ -15,14 +15,21 @@
 #include "RadianceStereoDisplay.h"
 #include "RadiancePhase.h"
 #include "RadianceMaximize.h"
+#include "RadianceMasteringDynamics.h"
+#include "RadianceMaximizeQuality.h"
+#include "RadianceMaximizeLive.h"
+#include "RadianceMaximizeRefinement.h"
+#include "RadianceLoudness.h"
 #include "RadianceMaximizeDisplay.h"
 #include "RadianceKick.h"
 #include "RadianceKickTone.h"
 #include "RadianceKickEnhance.h"
+#include "RadianceDrums.h"
 #include "SharedThemeStore.h"
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <memory>
 
 class RadianceAudioProcessor final : public juce::AudioProcessor, private juce::Timer
 {
@@ -61,6 +68,10 @@ public:
 
     // MIDI learn is independent of preset state. All mapping edits and host
     // notifications run on the message thread; audio only captures CC bytes.
+    bool isModulePowered(std::size_t index) const noexcept
+    { return index < modulePower.size() && load(modulePower[index]) >= 0.5f; }
+    void setKickFindCaptureRequested(bool requested) noexcept
+    { kickFindCaptureRequested.store(requested, std::memory_order_relaxed); }
     void setExciteDisplayEnabled(bool enabled) noexcept
     { exciteDisplayEnabled.store(enabled, std::memory_order_relaxed); }
     bool readExciteDisplay(radiancefx::excitedisplay::Frame& frame) noexcept
@@ -93,17 +104,42 @@ public:
     { stereoDisplayEnabled.store(enabled, std::memory_order_relaxed); }
     bool readStereoDisplay(radiancefx::stereodisplay::Frame& frame) noexcept
     { return stereoDisplayCapture.read(frame); }
+    void serviceMaximizeQuality();
+    int getAppliedMaximizeQuality() const noexcept { return appliedMaximizeQuality.load(std::memory_order_relaxed); }
     void setMaximizeDisplayEnabled(bool enabled) noexcept
     { maximizeDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    void setMaximizeDeltaMonitor(bool enabled) noexcept
+    { maximizeDeltaRequested.store(enabled, std::memory_order_relaxed);
+      if (enabled) maximizeMatchRequested.store(false, std::memory_order_relaxed); }
+    void setMaximizeMatchMonitor(bool enabled) noexcept
+    { maximizeMatchRequested.store(enabled,std::memory_order_relaxed);
+      if(enabled) maximizeDeltaRequested.store(false,std::memory_order_relaxed); }
+    bool getMaximizeMatchMonitor() const noexcept { return maximizeMatchRequested.load(std::memory_order_relaxed); }
+    radiancefx::maximizerefine::Reading getMaximizeMonitoring() const noexcept
+    { return { maximizeTruePeakReading.load(std::memory_order_relaxed), maximizeCrestReading.load(std::memory_order_relaxed), maximizeMatchReading.load(std::memory_order_relaxed) }; }
+    bool getMaximizeDeltaMonitor() const noexcept
+    { return maximizeDeltaRequested.load(std::memory_order_relaxed); }
+    void requestMaximizeLoudnessReset() noexcept
+    { maximizeLoudnessReset.store(true, std::memory_order_relaxed); }
+    radiancefx::loudness::Reading getMaximizeLoudness() const noexcept
+    {
+        return { maximizeMomentary.load(std::memory_order_relaxed),
+                 maximizeShortTerm.load(std::memory_order_relaxed),
+                 maximizeIntegrated.load(std::memory_order_relaxed) };
+    }
     bool readMaximizeDisplay(radiancefx::maximizedisplay::Frame& frame) noexcept
     { return maximizeDisplayCapture.read(frame); }
     void setKickDisplayEnabled(bool enabled) noexcept
     { kickDisplayEnabled.store(enabled, std::memory_order_relaxed); }
     bool readKickDisplay(radiancefx::excitedisplay::BassFrame& frame) noexcept
     { return kickDisplayCapture.read(frame); }
+    void setDrumsDisplayEnabled(bool enabled) noexcept
+    { drumsDisplayEnabled.store(enabled, std::memory_order_relaxed); }
+    bool readDrumsDisplay(radiancefx::transientdisplay::Frame& frame) noexcept
+    { return drumsDisplayCapture.read(frame); }
     void setPhaseDisplayEnabled(bool enabled) noexcept
     { phaseDisplayEnabled.store(enabled, std::memory_order_relaxed); }
-    bool readPhaseDisplay(std::array<float, 8>& values, std::uint32_t& generation) const noexcept
+    bool readPhaseDisplay(std::array<float, 11>& values, std::uint32_t& generation) const noexcept
     {
         const auto before = phaseDisplayGeneration.load(std::memory_order_acquire);
         if (before == 0 || (before & 1u) != 0) return false;
@@ -214,7 +250,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 24;
+    static constexpr int stateSchemaVersion = 30;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -305,6 +341,8 @@ private:
         std::atomic<float>* phaseColour = nullptr;
         std::atomic<float>* phaseOffset = nullptr;
         std::atomic<float>* phaseSpread = nullptr;
+        std::atomic<float>* phaseSpacing = nullptr;
+        std::atomic<float>* phaseLowCut = nullptr;
         std::atomic<float>* phaseMode = nullptr;
         std::atomic<float>* maximizeAmount = nullptr;
         std::atomic<float>* maximizeCeiling = nullptr;
@@ -316,6 +354,14 @@ private:
         std::atomic<float>* maximizeResponse = nullptr;
         std::atomic<float>* maximizeAdapt = nullptr;
         std::atomic<float>* maximizeClipMix = nullptr;
+        std::atomic<float>* maximizePump = nullptr;
+        std::atomic<float>* maximizeLink = nullptr;
+        std::atomic<float>* maximizeTarget = nullptr;
+        std::atomic<float>* maximizeLook = nullptr;
+        std::atomic<float>* maximizeOversampling = nullptr;
+        std::atomic<float>* maximizeTruePeak = nullptr;
+        std::atomic<float>* maximizeTransientProtect = nullptr;
+        std::atomic<float>* maximizeBassProtect = nullptr;
         std::atomic<float>* kickFrequency = nullptr;
         std::atomic<float>* kickSub = nullptr;
         std::atomic<float>* kickTail = nullptr;
@@ -334,6 +380,15 @@ private:
         std::atomic<float>* kickClip = nullptr;
         std::atomic<float>* kickWidth = nullptr;
         std::atomic<float>* kickMix = nullptr;
+        std::atomic<float>* drumsPunch = nullptr;
+        std::atomic<float>* drumsBody = nullptr;
+        std::atomic<float>* drumsSnap = nullptr;
+        std::atomic<float>* drumsSizzle = nullptr;
+        std::atomic<float>* drumsRoom = nullptr;
+        std::atomic<float>* drumsMix = nullptr;
+        std::atomic<float>* drumsAttack = nullptr;
+        std::atomic<float>* drumsRelease = nullptr;
+        std::atomic<float>* drumsSensitivity = nullptr;
         std::atomic<float>* mix = nullptr;
         std::atomic<float>* output = nullptr;
         std::atomic<float>* bypass = nullptr;
@@ -395,7 +450,7 @@ private:
         sequencerAnimatedNormalised {};
 
     double currentSampleRate = 44100.0;
-    std::array<std::atomic<float>*, 11> modulePower {};
+    std::array<std::atomic<float>*, 12> modulePower {};
     LinearSmoother mixValue;
     LinearSmoother outputGainValue;
     LinearSmoother bypassValue;
@@ -465,20 +520,47 @@ private:
     float lastStereoFrequency = 0.0f;
     radiancefx::Phase phaseFx;
     LinearSmoother phaseLevel, phaseTuning, phaseDamping, phaseStages, phaseColour, phaseOffset, phaseSpread;
+    LinearSmoother phaseSpacing, phaseGuardPole, phaseGuardMix;
+    float lastPhaseLowCut = 0.0f;
     std::array<LinearSmoother, radiancefx::Phase::count> phaseModeWeights;
     float lastPhaseFrequency = 0.0f;
     std::atomic<bool> phaseDisplayEnabled { false };
     std::atomic<std::uint32_t> phaseDisplayGeneration { 0 };
-    std::array<std::atomic<float>, 8> phaseDisplayValues {};
+    std::array<std::atomic<float>, 11> phaseDisplayValues {};
     radiancefx::Kick kick;
     radiancefx::KickTone kickTone;
     radiancefx::KickEnhance kickEnhance;
     LinearSmoother kickEnhanceBlend, kickPressure, kickComp, kickPunch, kickClip, kickWidth, kickMix;
     LinearSmoother kickToneBlend, kickToneFrequency, kickLowCut, kickLow, kickMid, kickAir, kickDepth, kickHeat;
     LinearSmoother kickBlend, kickFrequency, kickSub, kickTail, kickDeboom, kickThump, kickClick;
-    std::atomic<bool> kickDisplayEnabled { false };
+    std::atomic<bool> kickDisplayEnabled { false }, kickFindCaptureRequested { false };
     radiancefx::excitedisplay::BassCapture kickDisplayCapture;
-    radiancefx::Maximize maximizer;
+    radiancefx::Drums drums;
+    LinearSmoother drumsBlend, drumsPunch, drumsBody, drumsSnap, drumsSizzle, drumsRoom, drumsMix, drumsAttack, drumsRelease, drumsSensitivity;
+    std::atomic<bool> drumsDisplayEnabled { false };
+    radiancefx::transientdisplay::Capture drumsDisplayCapture;
+    radiancefx::maximizerefine::Protection maximizeProtection;
+    radiancefx::maximizerefine::Monitor maximizeMonitor;
+    std::atomic<bool> maximizeMatchRequested {false};
+    std::atomic<float> maximizeTruePeakReading {-120},maximizeCrestReading {-120},maximizeMatchReading {1};
+    bool maximizeMonitorRunning=false, maximizeProtectionRunning=false;
+    LinearSmoother maximizeTransientProtect, maximizeBassProtect;
+    std::unique_ptr<radiancefx::quality::Path> maximizePath, pendingMaximizePath;
+    radiancefx::quality::Transition maximizeTransition;
+    std::atomic<int> appliedMaximizeQuality {0}, pendingMaximizeQuality {-1};
+    std::atomic<bool> maximizeQualityPrepared {false};
+    std::atomic<unsigned> maximizeQualityGeneration {0};
+    std::atomic<juce::uint32> lastQualityAudioMs {0};
+    int requestedMaximizeQuality() const noexcept;
+    radiancefx::quality::MixedOutput processMaximizePaths(const radiancefx::quality::PathInput&) noexcept;
+    radiancefx::loudness::Meter maximizeLoudness;
+    radiancefx::loudness::Target maximizeLoudnessTarget;
+    std::atomic<float> maximizeMomentary { radiancefx::loudness::unavailable },
+        maximizeShortTerm { radiancefx::loudness::unavailable },
+        maximizeIntegrated { radiancefx::loudness::unavailable };
+    std::atomic<bool> maximizeLoudnessReset { false }, maximizeDeltaRequested { false };
+    bool maximizeMeterRunning = false, maximizeTargetRunning = false;
+    LinearSmoother maximizePump, maximizeLink, maximizeAutoGain, maximizeDelta;
     LinearSmoother maximizeLevel, maximizeDrive, maximizeCeiling;
     LinearSmoother maximizeReleaseCoefficient, maximizeHoldSamples, maximizeKnee, maximizeDensity;
     LinearSmoother maximizeResponse, maximizeAdapt, maximizeClipMix;
@@ -495,8 +577,9 @@ private:
 
     mutable juce::CriticalSection savedParameterStateLock;
     juce::ValueTree savedParameterState;
-    juce::ValueTree factoryParameterState;
-    juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
+    void ensureInitPreset() const;
+    juce::ValueTree factoryParameterState; // Immutable after construction.
+    juce::Result validateAndPrepareState(juce::ValueTree&, bool hostState);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RadianceAudioProcessor)
 };

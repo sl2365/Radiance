@@ -73,7 +73,7 @@ public:
         // rounded gain-envelope times and peak holds are never shortened.
         const float attackScale = 22.0f / controls.attackTime;
         const float sustainScale = 45.0f / controls.sustainTime;
-        const float softnessScale = 1.0f / (1.0f + 4.0f * controls.softness);
+        const float softnessScale = 1.0f / (1.0f + 2.5f * controls.softness);
         const float sens = controls.sensitivity - 0.5f;
         const float detectorStep = controls.detectorCoefficient > 0.0f ? controls.detectorCoefficient : lowStep;
         const float historyDecay = controls.decayTime == 180.0f ? tailDecay
@@ -88,8 +88,8 @@ public:
         {
             auto& d = detectors[classic];
             const float a = d.advance(peak, tuning[classic], attackScale, sustainScale, softnessScale, sens);
-            const float attackGain = attackDepth(attack, 3.2f);
-            const float sustainGain = sustainDepth(sustain, 2.5f);
+            const float attackGain = attackDepth(attack, 5.2f);
+            const float sustainGain = sustainDepth(sustain, 4.0f);
             maxBoost += weights[classic] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[classic] * (attackGain * a
                 + sustainGain * (1.0f - a));
@@ -111,9 +111,9 @@ public:
                 lowPeak = std::max(lowPeak, std::abs(lowR));
             }
             auto& d = detectors[punch];
-            const float a = d.advance(0.80f * lowPeak + 0.20f * peak, tuning[punch], attackScale, sustainScale, softnessScale, sens);
-            const float attackGain = attackDepth(attack, 4.2f);
-            const float sustainGain = sustainDepth(sustain, 2.2f);
+            const float a = d.advance(0.65f * lowPeak + 0.35f * peak, tuning[punch], attackScale, sustainScale, softnessScale, sens);
+            const float attackGain = attackDepth(attack, 7.0f);
+            const float sustainGain = sustainDepth(sustain, 3.6f);
             maxBoost += weights[punch] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[punch] * (attackGain * a
                 + sustainGain * (1.0f - a));
@@ -135,8 +135,8 @@ public:
                 / (d.history + 0.0000001f), 0.0f, 1.0f);
             d.tailMask += tailMaskStep * (decay - d.tailMask);
             const float hold = (1.0f - a) * (0.30f + 0.70f * d.tailMask);
-            const float attackGain = attackDepth(attack, 2.8f);
-            const float sustainGain = sustainDepth(sustain, 3.5f);
+            const float attackGain = attackDepth(attack, 4.6f);
+            const float sustainGain = sustainDepth(sustain, 5.6f);
             maxBoost += weights[tail] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[tail] * (attackGain * a
                 + sustainGain * hold);
@@ -160,8 +160,8 @@ public:
             auto& d = detectors[snap];
             const float a = d.advance(0.82f * highPeak + 0.18f * peak, tuning[snap],
                 attackScale, sustainScale, softnessScale, sens);
-            const float attackGain = attackDepth(attack, 4.5f);
-            const float sustainGain = sustainDepth(sustain, 2.6f);
+            const float attackGain = attackDepth(attack, 7.5f);
+            const float sustainGain = sustainDepth(sustain, 4.1f);
             maxBoost += weights[snap] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[snap] * (attackGain * a + sustainGain * (1.0f - a));
         }
@@ -181,8 +181,8 @@ public:
             d.tailMask += tailMaskStep * (falling - d.tailMask);
             const float reject = 0.95f * controls.bodyWeight;
             const float plateau = (1.0f - a) * (1.0f - reject * d.tailMask);
-            const float attackGain = attackDepth(attack, 3.4f);
-            const float sustainGain = sustainDepth(sustain, 3.8f);
+            const float attackGain = attackDepth(attack, 5.5f);
+            const float sustainGain = sustainDepth(sustain, 6.0f);
             maxBoost += weights[body] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[body] * (attackGain * a + sustainGain * plateau);
         }
@@ -192,7 +192,10 @@ public:
         // A slow programme-level reserve protects headroom without applying a
         // waveshaping curve to the instantaneous audio peak. The reserve
         // scales the entire shaped signal, preserving the attack/tail contrast.
-        const float targetReserve = std::clamp((headroomPeak - 0.12f) / 0.58f, 0.0f, 1.0f);
+        // Normal programme levels keep most of the boost; near full scale
+        // gradually increase the reserve, still using the long peak history.
+        const float targetReserve = 0.40f * std::clamp((headroomPeak - 0.12f) / 0.58f, 0.0f, 1.0f)
+            + 0.50f * std::clamp((headroomPeak - 0.62f) / 0.38f, 0.0f, 1.0f);
         reserve += (targetReserve > reserve ? reserveAttack : reserveRelease) * (targetReserve - reserve);
         smoothedReserve += reserveSmooth * (reserve - smoothedReserve);
         if (maxBoost > 0.0f)
@@ -247,13 +250,14 @@ private:
             body += (peak > body ? c.bodyAttack * attackScale : c.bodyRelease * sustainScale) * (peak - body);
             // A relative, threshold-free detector works similarly on quiet
             // and loud material. The deadband rejects ordinary waveform ripple.
-            const float onset = std::clamp((1.75f + 1.10f * sensitivity) * (peak - body)
-                / (peak + 0.0000001f) - (0.18f - 0.08f * sensitivity), 0.0f, 1.0f);
+            const float onset = std::clamp((2.65f + 1.60f * sensitivity) * (peak - body)
+                / (peak + 0.0000001f) - (0.14f - 0.08f * sensitivity), 0.0f, 1.0f);
             const float target = onset * onset * (3.0f - 2.0f * onset);
             mask += (target > mask ? c.maskAttack : c.maskRelease * std::min(1.0f, attackScale))
                 * softnessScale * (target - mask);
             smoothMask += c.finalSmooth * softnessScale * (mask - smoothMask);
-            return smoothMask;
+            // Expand intermediate onsets without sharpening the gain envelope.
+            return smoothMask * (1.35f - 0.35f * smoothMask);
         }
     };
 

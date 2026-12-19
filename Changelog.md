@@ -1,5 +1,140 @@
 # Radiance Changelog
 
+## v1.46.4 — Consistent control help
+
+- Restore the Template information-strip tooltip format: full local control name followed by a concise functional description, no plug-in/module prefix on individual controls and no duplicate title. Preserve full host/automation names, IDs and the abbreviated visible captions.
+- Resolve the owning rotary or dropdown before any internal JUCE value/selected-item child. Share identical help between captions, bodies, numeric readouts and arrows, including sequencer/Gate knobs. Remove generic Radiance/Sequencer fallback titles. Prevent background parameter updates from overwriting hover help.
+- Correct stale Randomise help, redundant Delta/preset button help, and startup Template text; preserve all layout, theme and DSP behaviour. Source-level tooltip audit passed; Windows/PHI hover and build verification pending.
+
+## v1.46.3 — Equidistant Maximize knob grid
+
+- Use a single uniform horizontal pitch for all seven Maximize columns, measured from the widest adjacent natural header footprints across all modes. Retain the two aligned rows, knob dimensions, full-size inline captions, quality controls and responsive meter. Other FX layouts, DSP and parameters are unchanged. Standalone caption and meter geometry tests passed; Windows/PHI visual verification pending.
+
+## v1.46.2 — Maximize display and cursor
+
+- Shorten only the Maximize AMOUNT caption to AMT, retaining the full parameter and tooltip name. The measured caption grid releases space for a wider display.
+- Fit both graphs, MATCH, gain reduction, crest, estimated true peak and loudness/reset readouts to the actual display bounds, without reducing text size. Recalculate geometry on resize.
+- Use the standard arrow on the display surface; preserve the hand cursor on MATCH. Integrated loudness reset remains functional. No DSP or parameter changes. Standalone layout and DSP regression tests passed; Windows/PHI visual validation pending.
+
+## v1.46.1 — Build warning fix
+
+- Rename the local font variable in ParameterDragLabel::naturalInlineExtents to captionFont, avoiding MSVC warning C4458 (shadowing juce::Label::font). No layout, font, DSP, parameter or behaviour changes.
+
+## v1.46.0 — Restore standard single-line knob headers
+
+- Begin v1.46.x version series. Restore inline double-colon markers on every FX and sequencer header. Keep the exact caption, font size, natural glyph proportions and knob-centred alignment.
+- Reserve asymmetric measured text extents and pack MAXIMIZE/KICK columns without overlaps, preserving their row positions and rotary dimensions. Restore the shared sequencer vertical knob/header geometry.
+- No DSP, parameter, state, theme, or latency changes. Standalone layout geometry and DSP regression tests pass; Windows/PHI rendering pending.
+
+## v0.1.46 — Natural typography and room for full captions
+
+- Remove horizontal font scaling across Radiance. Size MAXIMIZE columns from normal font advances (at least 58 px), slightly reduce the meter width and put the full-size :: markers on their own row. Preserve the rotary sizes, centres and quality control positions. Give other FX captions more room, use separate marker rows where necessary, and reserve space in the sequencer.
+- Remove the special smaller TARGET readout font; show its full numeric value at normal size with LUFS identified by the full tooltip. Retain unchanged continuous parameters, DSP, latency, theme and preset state.
+- Add mandatory typography rule to project AGENTS.md and separately deliver updated Template v0.1.81 AGENTS.md. Standalone caption and regression tests passed; Windows build and PHI rendering pending.
+
+## v0.1.45 — Centre FX captions and align MAXIMIZE selectors
+
+- Keep all draggable knob captions centred on the knob, independently of the double-colon marker. Horizontally fit the caption and marker only when necessary without shifting the caption or reducing font height.
+- Rename the KICK Pressure caption to PRESS; retain the full parameter name, tooltip, IDs and DSP.
+- Align LOOK and MODE at x=684 with matching 76×20 dropdowns; align LOOK/OS headers with the lower knob headers. Match OS width (58 px) to the two square buttons and their 6 px gap.
+- No engine, parameter, latency, theme or preset changes. Standalone caption geometry and DSP tests pass; Windows/PHI visual confirmation pending.
+
+## v0.1.44 — FX header and MAXIMIZE layout refinement
+
+- Correct whole-Hz value formatting (including TRANSIENT FREQ) without changing continuous knob travel, and tidy compact MAXIMIZE TARGET text so the LUFS unit fits.
+- Enlarge FX knob captions by 1 px; fit the full double-colon drag marker and caption together whenever a centred caption would clip the marker.
+- Remove the MAXIMIZE PROTECT view/button and its obsolete navigation state. Keep mode-specific controls at lower left and place TRANS/BASS directly beneath REL/HOLD in every mode. Stack LOOK/OS above MODE/TP/Δ on the lower right, retaining 6 px horizontal spacing, 76×20 MODE and 26×26 toggles.
+- No DSP, parameter IDs, defaults, schema or theme-persistence changes. Standalone regression and static layout checks pass; Windows/PHI visual confirmation pending.
+
+## v0.1.43 — Free knob travel and stronger TRANSIENT
+
+- Remove all non-bipolar detents and continuous knob interval rounding, including FX, sequencer, Gate and THEME controls. Keep only genuine bipolar neutral detents and integral discrete selections. Use smooth offset-exponential GUI travel for skewed unipolar knobs; retain parameter endpoints, defaults and host-normalised mapping. Update sequencer animation to follow the actual knob travel.
+- Strengthen the dedicated TRANSIENT effect in all five modes with more sensitive onset recognition and increased attack/sustain boost, while keeping stereo-linked control, two-stage smoothing, slow programme reserve and exact neutral response. Strong settings may require OUT trim.
+- Standalone control-map and DSP tests pass at 32–192 kHz, including previous MAXIMIZE live and quality tests. No changes to MAXIMIZE DSP, global theme persistence, layout or parameter schema. Windows VST3/PHI GUI and listening test pending.
+
+## v0.1.42 — Live MAXIMIZE quality switching
+
+- Remove the stop/restart audio requirement for LOOK, OS and TP. Build a replacement path on the message thread, warm it with actual input, crossfade over 8 ms, retire the old path off the audio thread and notify host PDC of the new latency. Apply directly when callbacks are idle. No allocated memory or host notifications in processBlock.
+- Keep the entire output branch aligned per path, including global dry, local DELTA, downstream Gate, MIX, OUT and bypass. Preserve original zero-latency DSP when all quality settings are Off. Short overlap may cause a timing/phase artifact; host dynamic PDC behaviour is host-dependent.
+- Standalone regression tests verify the zero-delay original core/final mix bit-exactly, all 48 quality configurations at 32–192 kHz, repeated live transitions without a silent gap on constant audio, and parallel bypass/dry alignment. Windows VST3 and PHI dynamic PDC testing remain pending. Parameter schema and theme settings unchanged.
+
+## v0.1.41 — MAXIMIZE protection and monitoring
+
+- Full Lookahead, Oversampling and True Peak tooltip titles; LOOK choices are Off, 1, 2, 5, 10 and 20 ms in numeric order, with unchanged IDs. TP is now a 26×26 themed toggle just left of Δ; 6 px between all quality/mode dropdowns and both buttons. Maintain 76×20 MODE.
+- Add neutral-by-default TRANS and BASS protection (0–100%) using stereo-linked attack and low-band energy detection to reduce added drive without bypassing the ceiling. PROTECT switches the contextual lower two knobs; Clean shows protection directly. Per-instance page recall. Append two sequencer/MIDI/automation targets (schema 30, 143 targets).
+- Add temporary MATCH audition (400 ms RMS estimate, attenuation only, smooth transitions, mutually exclusive with Δ); measure crest factor and estimated 4× true peak before MATCH/global mix. Display measurements run only while visible and powered. Keep original TARGET and LUFS feedback unchanged.
+- Standalone protection, gain-match, crest and estimated true-peak tests pass at 32–192 kHz; previous quality and mastering tests pass. Windows VST3 compilation and listening/GUI checks remain pending.
+
+## v0.1.40 — MAXIMIZE quality stage
+
+- Add optional LOOK (Off/1/2/5/10/20 ms), OS (Off/2×/4×/8×) and TP (Off/On). Predictive linked lookahead, polyphase FIR oversampling and 4× estimated reconstructed-peak protection with a 0.5 dB safety reserve. TP is not certified. All Off retains the existing zero-latency sound and core.
+- Report the combined integer latency to the host. Align global dry/wet, local DELTA, final controls and internal/host bypass. Quality choices are saved but non-automatable; apply when transport stops or audio is idle, otherwise at host re-prepare. A star indicates pending settings. Keep latency stable through FX power changes.
+- Contextual lower knob slots, 20 px MODE and quality dropdowns, unchanged MODE width and DELTA styling. Schema 29 (141 sequencer targets unchanged). Existing host projects migrate; old development INIT must be removed manually to regenerate.
+- Standalone tests passed dry/impulse alignment across 160 configurations, 4/8× reconstructed-peak stress tests, alias reduction and previous mastering regression at 32–192 kHz. Windows VST3 compilation, host PDC/transport and visual/listening verification remain pending.
+
+## v0.1.39 — MAXIMIZE layout and Delta styling
+
+- Replace the DELTA text button with a 26×26 uppercase Greek delta icon, using the exact shared THEME/BROWSER toggle renderer and themed yellow active/standard inactive ink.
+- Place all twelve MAXIMIZE knobs on a fixed seven-column grid; inactive mode-specific parameters remain visible and disabled using the shared sequencer dimming renderer. Align MODE caption with the lower knob captions and both dropdown and delta button with the actual rotary centre.
+- GUI only; retain monitoring behaviour, parameter schema, DSP, global themes and presets. Source layout and standalone DSP checks passed; actual Windows GUI verification remains pending.
+
+## v0.1.38 — Windows build fix
+
+- Fix MSVC C2589 at PluginProcessor.cpp line 2995: prevent the Windows min macro from expanding the MAXIMIZE PUMP release clamp. Preserve the original calculation, all DSP, parameter schema and features.
+- Verify the corrected expression with a Windows-style min macro and rerun standalone mastering tests. Windows VST3 compilation remains pending.
+
+## v0.1.37 — MAXIMIZE mastering controls and loudness metering
+
+- Add PUMP (−100–100%, original release at zero), LINK (0–100%, original full linkage at 100%) and TARGET (OFF or −30 to −6 LUFS). Target uses slow, bounded feedback from the local output and does not chase silence; sample ceiling remains authoritative. Append three targets (schema 28, 141 targets). Retain all five original modes and zero latency.
+- Add local-output LUFS M/S/I with 400 ms / 3 s windows and K-weighted absolute/relative gating. Preallocated histogram approximates the relative gate at 0.05 LU. Click the LUFS strip to reset integrated loudness. No meter processing with hidden/inactive panel unless TARGET is enabled; no certification or true-peak claim.
+- Add temporary DELTA monitoring of the MAXIMIZE residual; excludes global dry mix, respects OUT and bypass, clears when switching away/closing or powering off. Compact two-row layout with no additional subpage.
+- Standalone tests at 32–192 kHz pass mono/stereo 997 Hz reference readings, gated silence/reset, all five modes bit-exact at new defaults, distinct stereo linkage, pump release and steady target convergence with bounded correction. Windows VST3 build, host and visual/listening tests remain pending. Lookahead, oversampling and true-peak limiting are the subsequent latency-managed quality stage.
+
+## v0.1.36 — Display suspension, CPU improvements and DRUMS response
+
+- Suspend capture, FFT, envelope/scopes and analytical display work for powered-off engines and hidden pages. Use static themed OFF panels without hiding controls. KICK FIND may temporarily capture input when the engine is off. Stop automatically when the search completes, times out or its page closes.
+- Centralise display activity policy and check the engine power on the audio thread. Clear live view state on power changes; add session rejection to short FFT mailboxes so paused pending frames do not reappear on restart. Preserve existing queue ownership rules.
+- Cache logarithmic FFT bin mapping across traces and repaints, rebuilding only when sample rate, window length or display width changes. Preserve peak-bin rendering.
+- Align both DRUMS knob rows on the same five-column grid. Make ATT and REL independent signed onset and tail shapers away from 100%, in addition to scaling per-band timing. Start DRUMS processing for either timing control alone; retain exact previous output at 100%. Calculate only the relevant onset or decay division for each band.
+- Pass standalone tests at 32–192 kHz: bit-exact prior defaults, independent ATT/REL, signed shaping, stable sweeps, stereo, exact neutral/dry endpoints and silence/reset. Capture pause/resume tests reject stale windows. Standalone stereo DRUMS microbenchmark (48 kHz input, default timing, 1.44M samples, median of five) improved from 69.6 ms to 55.7 ms on the test machine; full Windows/PHI CPU, GUI and listening tests remain pending. Preserve schema 27, 138 targets, presets, INIT, other engines and global theme.
+
+## v0.1.35 — Expanded DRUMS and current-format presets
+
+- Add ATT (25–400%), REL (25–400%) and SENS (25–200%) detector controls. Timing scales the independent fast/slow envelope time constants per band; sensitivity adjusts onset and tail contrast and the detector floor. Defaults of 100% preserve the previous response exactly. Cache timing at control rate and smooth controls without resetting filter or detector histories.
+- Arrange nine compact knobs in two rows; retain the existing measured INPUT/OUTPUT display and all five signed shaping controls, plus local MIX. Append three sequencer/automation/MIDI targets (schema 27, 138 targets).
+- Reject outdated sound preset schemas and require a complete, valid current .radpreset parameter set; no obsolete preset extension or migration support. Retain host-project migration separately so existing PHI development sessions can still load. Preserve exact Template factory INIT creation and never overwrite existing INIT; remove an earlier generated INIT manually if present after a schema update.
+- Verify previous DRUMS regression tests and exact v0.1.34 output with detector defaults at 32–192 kHz. Verify distinct ATT/REL/SENS response, linked stereo, finite sweeps, exact neutral/dry endpoints and silence. Strict preset validation tests with local JUCE stand-ins pass current presets, obsolete schema rejection, invalid/missing/unknown/duplicate fields, instance isolation and host migration. Windows VST3 compilation, live preset validation and GUI/listening tests remain pending.
+
+## v0.1.34 — Factory INIT and preset extension
+
+- Adopt the exact Template v0.1.81 factory INIT creation mechanism with Radiance identity. Create Presets/Default/INIT.radpreset from the immutable factory state when missing; never overwrite existing INIT or automatically load it.
+- Use .radpreset for sound preset browsing, saving, loading and copying; do not change user sequence extensions or preset XML/state schema. Old development presets can be renamed manually.
+- Extend the build preflight to cover all current source headers, including KICK and DRUMS. Preserve all DSP, GUI, global theme persistence, MIDI Learn, sequencer/Gate and per-instance page recall.
+- Verify exact INIT method parity, source-header checklist and unchanged DSP/shared theme headers. DRUMS standalone regression passes at 32–192 kHz; Windows VST3 build and preset filesystem tests in host remain pending.
+
+## v0.1.33 — Drums Shape
+
+- Add the twelfth engine, DRUMS, in the sixth right selector slot with an independent automatable power LED and per-instance page recall. Process after KICK and before EXCITE.
+- Add complementary four-band linked envelope processing: bipolar PUNCH, BODY, SNAP, SIZZLE and ROOM, plus local unipolar MIX. Neutral controls preserve input exactly; smoothed enable and parameters, inactive block skip, no lookahead or hidden limiting.
+- Add a separate measured input/output peak envelope using the existing preallocated capture and theme colours. Six compact controls in two rows, with no mode switch.
+- Append six sequencer target choices (schema 26, 135 targets); preserve existing indices, DSP and theme persistence.
+- Pass standalone frequency selectivity, dynamics, mix, stereo and capture tests at 32–192 kHz, plus recorded programme residual checks.
+
+## v0.1.32 — Phase refinement and kick note
+
+- Move the musical note below the KICK magnifier, without a NOTE: prefix.
+- Add Dispersion SPACING (0–200%, original 100%); adjust the separation of the allpass stage tunings without an extra processing path.
+- Add Stereo Phase LO CUT (OFF–600 Hz), a smoothed first-order high-pass on the side correction and generated side only, preserving the mono sum and original stereo bass path.
+- Include both controls in the analytical response, automation, MIDI Learn and sequencer (schema 25, 129 targets; previous 127 indices unchanged).
+- Verify exact original defaults across all five modes and response/mono-sum tests at 32–192 kHz. No other engine or theme changes.
+
+## v0.1.31 — Kick layout refinement
+
+- Replace FIND with a 20×20 magnifier button aligned to the FREQ rotary control; highlight during listening and report a timeout in its tooltip and information strip.
+- Replace the lower-row page button with two unlabelled, linked compact amber radio buttons; preserve per-instance page recall and all processing regardless of selection.
+- Shift both six-knob rows 10 px right, lift Shape 5 px, leave section titles and value boxes unchanged, and enlarge all Kick knob captions from 9 to 10 px. Keep long caption drag markers visible.
+- GUI-only change; preserve DSP, parameters, sequencer and global theme persistence.
+
 ## v0.1.30 — Kick Enhance and retained FX page
 
 - Add original three-band PRESSURE, linked broadband COMP, transient PUNCH, soft-knee CLIP and bass-protected bipolar WIDTH after Shape and Tone. All default to neutral; no additional latency or oversampling.

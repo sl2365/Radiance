@@ -19,6 +19,7 @@ public:
     {
         float amount = 0.0f, g = 0.1f, damping = 1.4f, stages = 2.0f;
         float colour = 0.8f, delaySamples = 0.0f, spread = 0.65f;
+        float spacing = 1.0f, guardPole = 0.0f, guardMix = 0.0f;
     };
     struct Response
     {
@@ -35,10 +36,18 @@ public:
 
     static float dampingForQ(float q) noexcept { return 1.0f / std::clamp(q, 0.25f, 4.0f); }
 
+    static float stereoGuardPole(float hz, double sr) noexcept
+    {
+        return static_cast<float>(-std::expm1(-2.0 * pi *
+            std::clamp(static_cast<double>(hz), 0.0, 600.0) / std::max(1000.0, sr)));
+    }
+    static float stereoGuardMix(float hz) noexcept { return std::clamp(hz * 0.2f, 0.0f, 1.0f); }
+
     void reset() noexcept
     {
         centralL = {}; centralR = {}; dispersedL = {}; dispersedR = {};
         sideFilter = {}; midFilter = {};
+        sideGuard = 0.0f;
         delay.reset();
     }
 
@@ -70,8 +79,8 @@ public:
         {
             const float n = s.stages;
             const float gain = w[dispersion] * rotateFactor;
-            left += gain * (dispersedL.process(dryL, s.g, s.damping, n, true).last - dryL);
-            if (stereo) right += gain * (dispersedR.process(dryR, s.g, s.damping, n, true).last - dryR);
+            left += gain * (dispersedL.process(dryL, s.g, s.damping, n, true, s.spacing).last - dryL);
+            if (stereo) right += gain * (dispersedR.process(dryR, s.g, s.damping, n, true, s.spacing).last - dryR);
             else dispersedR = {};
         }
         else if (dispersedL.running || dispersedR.running) { dispersedL = {}; dispersedR = {}; }
@@ -84,13 +93,22 @@ public:
             const float generated = s.spread > 0.0f
                 ? spreadGain * s.spread * (mid - midFilter.process(mid, s.g, s.damping)) : 0.0f;
             if (s.spread <= 0.0f && midFilter.running) midFilter = {};
-            const float delta = w[stereoPhase] * (rotateFactor * (rotatedSide - side)
+            float delta = w[stereoPhase] * (rotateFactor * (rotatedSide - side)
                 + s.amount * generated);
+            // Protect the original bass stereo information; filter the change
+            // only, leaving mid and the unprocessed side path untouched.
+            if (s.guardMix > 0.0f)
+            {
+                sideGuard += s.guardPole * (delta - sideGuard);
+                if (std::abs(sideGuard) < 1.0e-20f) sideGuard = 0.0f;
+                delta -= s.guardMix * sideGuard;
+            }
+            else sideGuard = 0.0f;
             // This path modifies side only, including when new side is
             // generated from mono material, so the mid signal is preserved.
             left += delta; right -= delta;
         }
-        else if (sideFilter.running || midFilter.running) { sideFilter = {}; midFilter = {}; }
+        else if (sideFilter.running || midFilter.running) { sideFilter = {}; midFilter = {}; sideGuard = 0.0f; }
 
         if (stereo && w[alignment] > 0.0f)
         {
@@ -126,9 +144,9 @@ public:
             const auto whole = static_cast<int>(n);
             const double fraction = n - whole;
             auto h = unity;
-            for (int i = 0; i < whole; ++i) h *= ap(stageTuning(s.g, i, dispersed));
+            for (int i = 0; i < whole; ++i) h *= ap(stageTuning(s.g, i, dispersed, s.spacing));
             if (fraction > 0.0 && whole < 4)
-                h *= unity + fraction * (ap(stageTuning(s.g, whole, dispersed)) - unity);
+                h *= unity + fraction * (ap(stageTuning(s.g, whole, dispersed, s.spacing)) - unity);
             return h;
         };
 
@@ -138,8 +156,19 @@ public:
             case rotation: return { unity + amount * rotationMix(s.colour) * (cascade(false) - unity), {} };
             case contour: return { unity + amount * contourMix(s.colour) * (unity - ap(s.g)), {} };
             case stereoPhase:
-                return { unity + amount * rotationMix(s.colour) * (ap(s.g) - unity),
-                         amount * spreadGain * s.spread * (unity - ap(s.g)) };
+            {
+                auto correction = amount * rotationMix(s.colour) * (ap(s.g) - unity);
+                auto generated = amount * spreadGain * s.spread * (unity - ap(s.g));
+                if (s.guardMix > 0.0f && s.guardPole > 0.0f)
+                {
+                    const auto low = static_cast<double>(s.guardPole) /
+                        (unity - (1.0 - s.guardPole) * std::polar(1.0, -omega));
+                    const auto high = unity - static_cast<double>(s.guardMix) * low;
+                    correction *= high;
+                    generated *= high;
+                }
+                return { unity + correction, generated };
+            }
             case dispersion: return { unity + amount * rotationMix(s.colour) * (cascade(true) - unity), {} };
             case alignment:
             {
@@ -159,10 +188,19 @@ private:
     static constexpr std::size_t delayCapacity = 4096;
     static float rotationMix(float colour) noexcept { return 1.0f + 0.75f * colour; }
     static float contourMix(float colour) noexcept { return colour >= 0.0f ? 1.5f * colour : 0.5f * colour; }
-    static float stageTuning(float g, int stage, bool dispersed) noexcept
+    static float stageTuning(float g, int stage, bool dispersed, float spacing = 1.0f) noexcept
     {
+        if (!dispersed) return g;
         constexpr std::array<float, 4> ratios { 0.55f, 1.7f, 0.25f, 3.0f };
-        return dispersed ? std::min(g * ratios[static_cast<std::size_t>(stage)], 3.89f) : g;
+        const float r = ratios[static_cast<std::size_t>(stage)];
+        const float width = std::clamp(spacing, 0.0f, 2.0f);
+        // At 100% preserve the original tuning exactly. At zero, the stages
+        // coalesce; at 200% their ratios are squared, without per-sample pow().
+        if (width == 0.0f) return g;
+        const float ratio = width == 1.0f ? r
+            : width < 1.0f ? 1.0f + width * (r - 1.0f)
+                           : r + (width - 1.0f) * (r * r - r);
+        return std::min(g * ratio, 3.89f);
     }
 
     struct Allpass
@@ -193,17 +231,17 @@ private:
         std::array<Allpass, 4> stages {};
         bool running = false;
 
-        Output process(float input, float g, float k, float count, bool dispersed) noexcept
+        Output process(float input, float g, float k, float count, bool dispersed, float spacing = 1.0f) noexcept
         {
             const float n = std::clamp(count, 1.0f, 4.0f);
             const int whole = static_cast<int>(n);
             const float fraction = n - static_cast<float>(whole);
             const int active = whole + (fraction > 0.0f && whole < 4 ? 1 : 0);
-            const float first = stages[0].process(input, stageTuning(g, 0, dispersed), k);
+            const float first = stages[0].process(input, stageTuning(g, 0, dispersed, spacing), k);
             float x = first;
             for (int i = 1; i < active; ++i)
             {
-                const float y = stages[static_cast<std::size_t>(i)].process(x, stageTuning(g, i, dispersed), k);
+                const float y = stages[static_cast<std::size_t>(i)].process(x, stageTuning(g, i, dispersed, spacing), k);
                 x = i < whole ? y : x + fraction * (y - x);
             }
             for (int i = active; i < 4; ++i)
@@ -237,6 +275,7 @@ private:
     };
     Chain centralL, centralR, dispersedL, dispersedR;
     Allpass sideFilter, midFilter;
+    float sideGuard = 0.0f;
     Delay delay;
 };
 }

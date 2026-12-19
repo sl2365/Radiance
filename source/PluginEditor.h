@@ -1,4 +1,6 @@
 #pragma once
+#include "RadianceCaptionLayout.h"
+#include "RadianceMaximizeMeterLayout.h"
 #include "SortedChoiceAttachment.h"
 
 #include "PluginProcessor.h"
@@ -31,7 +33,7 @@ private:
     public:
         std::function<bool()> onSavedStateReset;
         std::function<void()> onInitReset;
-        void setCentreDetent(double value, double radius)
+        void setBipolarCentreDetent(double value, double radius)
         {
             centreDetent = value;
             detentRadius = juce::jmax(0.0, radius);
@@ -190,11 +192,14 @@ private:
         std::function<juce::String()> parameterIdProvider;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
+        void setCaptionBounds(juce::Rectangle<int> bounds);
+        radiancefx::captionLayout::Extents naturalInlineExtents(int minimumHalf = 0) const;
         void setTargetAppearance(bool assigned, juce::Colour accent);
         void refreshThemeColour();
         void paint(juce::Graphics&) override;
         void mouseDrag(const juce::MouseEvent&) override;
     private:
+        int captionCentreX = -1;
         bool targetAssigned = false;
         juce::Colour targetAccent { 0xff34d6c6 };
     };
@@ -205,6 +210,7 @@ private:
         ParameterDragLabel label;
         std::unique_ptr<SliderAttachment> attachment;
         juce::String help;
+        juce::String helpTitle;
         juce::String parameterId;
     };
 
@@ -283,6 +289,7 @@ private:
     public:
         explicit EngineSpectrumView(RadianceAudioProcessor&);
         void refresh();
+        void enablementChanged() override;
         std::optional<float> findKickFrequency() const noexcept;
         double getCaptureTimeMs() const noexcept { return lastSpectrumTimeMs; }
         void paint(juce::Graphics&) override;
@@ -293,6 +300,16 @@ private:
         radiancefx::excitedisplay::AnalyserT<Capacity> analyser;
         radiancefx::excitedisplay::SpectrumT<Capacity> inputDb {}, addedDb {};
         std::size_t windowLength = Capacity;
+        struct SpectrumColumn
+        {
+            std::size_t lo = 0, hi = 0;
+            float fraction = 0.0f;
+            int first = 0, last = 0;
+        };
+        std::vector<SpectrumColumn> spectrumColumns;
+        std::size_t mappedWindowLength = 0;
+        double mappedSampleRate = 0.0;
+
         double lastSpectrumTimeMs = 0.0;
         double sampleRate = 44100.0;
         int staleTicks = 10;
@@ -331,28 +348,46 @@ private:
     Dial* kickWidthDial = nullptr;
     Dial* kickMixDial = nullptr;
     bool kickEnhancePage = false;
-    juce::ToggleButton kickPageButton { "ENHANCE" };
-    juce::ToggleButton kickFindButton { "FIND" };
+    class KickPageRail final : public juce::Component
+    {
+    public:
+        void paint(juce::Graphics&) override;
+    };
+    KickPageRail kickPageRail;
+    std::array<juce::ToggleButton, 2> kickPageRadios;
+    juce::ToggleButton kickFindButton;
     juce::Label kickPageLabel, kickToneLabel, kickNoteLabel;
     double kickFindDeadline = 0.0, kickFindLastFrame = -1.0, kickFindCandidateTime = 0.0;
     float kickFindCandidate = 0.0f;
     float kickLastDisplayFrequency = -1.0f;
     void refreshKickFind();
+    void setKickFindStatus(bool searching, bool failed = false);
 
     class TransientEnvelopeView final : public juce::Component
     {
     public:
-        explicit TransientEnvelopeView(RadianceAudioProcessor&);
+        explicit TransientEnvelopeView(RadianceAudioProcessor&, bool drums = false);
         void refresh();
+        void enablementChanged() override;
         void paint(juce::Graphics&) override;
         void visibilityChanged() override;
     private:
         RadianceAudioProcessor& processor;
+        const bool drumsView;
         radiancefx::transientdisplay::Frame frame;
         int staleTicks = 0;
         bool live = false;
     };
-    std::unique_ptr<TransientEnvelopeView> transientEnvelope;
+    std::unique_ptr<TransientEnvelopeView> transientEnvelope, drumsEnvelope;
+    Dial* drumsPunchDial = nullptr;
+    Dial* drumsBodyDial = nullptr;
+    Dial* drumsSnapDial = nullptr;
+    Dial* drumsSizzleDial = nullptr;
+    Dial* drumsRoomDial = nullptr;
+    Dial* drumsMixDial = nullptr;
+    Dial* drumsAttackDial = nullptr;
+    Dial* drumsReleaseDial = nullptr;
+    Dial* drumsSensitivityDial = nullptr;
     Dial* bassAmountDial = nullptr;
     Dial* bassFrequencyDial = nullptr;
     Dial* bassShapeDial = nullptr;
@@ -433,6 +468,7 @@ private:
     public:
         explicit StereoScopeView(RadianceAudioProcessor&);
         void refresh();
+        void enablementChanged() override;
         void paint(juce::Graphics&) override;
         void visibilityChanged() override;
     private:
@@ -452,15 +488,18 @@ private:
     Dial* phaseColourDial = nullptr;
     Dial* phaseOffsetDial = nullptr;
     Dial* phaseSpreadDial = nullptr;
+    Dial* phaseSpacingDial = nullptr;
+    Dial* phaseLowCutDial = nullptr;
     class PhaseResponseView final : public juce::Component
     {
     public:
         explicit PhaseResponseView(RadianceAudioProcessor&);
         void refresh();
+        void enablementChanged() override;
         void paint(juce::Graphics&) override;
     private:
         RadianceAudioProcessor& processor;
-        std::array<float, 8> lastValues {};
+        std::array<float, 11> lastValues {};
         double sampleRate = 44100.0;
         bool first = true, showingLiveResponse = false;
         std::uint32_t lastGeneration = 0;
@@ -479,20 +518,36 @@ private:
     Dial* maximizeResponseDial = nullptr;
     Dial* maximizeAdaptDial = nullptr;
     Dial* maximizeClipMixDial = nullptr;
+    Dial* maximizePumpDial = nullptr;
+    Dial* maximizeLinkDial = nullptr;
+    Dial* maximizeTargetDial = nullptr;
+    Dial* maximizeTransientProtectDial = nullptr;
+    Dial* maximizeBassProtectDial = nullptr;
+    juce::ToggleButton maximizeDeltaButton, maximizeTruePeakButton;
     class MaximizeMeterView final : public juce::Component
     {
     public:
         explicit MaximizeMeterView(RadianceAudioProcessor&);
+        void mouseDown(const juce::MouseEvent&) override;
         void refresh();
+        void resized() override;
+        void enablementChanged() override;
         void paint(juce::Graphics&) override;
         void visibilityChanged() override;
     private:
+        radiancefx::maximizemeterlayout::Layout meterLayout() const;
+        radiancefx::maximizemeterlayout::Layout displayLayout;
         RadianceAudioProcessor& processor;
         radiancefx::maximizedisplay::Frame frame;
+        juce::ToggleButton matchButton;
         int staleTicks = 0;
         bool live = false;
     };
     std::unique_ptr<MaximizeMeterView> maximizeMeter;
+    SteppedComboBox maximizeLookBox, maximizeOversamplingBox;
+    juce::Label maximizeLookLabel, maximizeOversamplingLabel;
+    std::unique_ptr<dca::SortedChoiceAttachment> maximizeLookAttachment, maximizeOversamplingAttachment;
+    std::unique_ptr<juce::ParameterAttachment> maximizeTruePeakAttachment;
     SteppedComboBox maximizeModeBox;
     juce::Label maximizeModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> maximizeModeAttachment;
@@ -503,6 +558,7 @@ private:
     juce::Label bassModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> bassModeAttachment;
     void updateEngineControlVisibility();
+    void updateDisplayActivity();
     SteppedComboBox exciteModeBox;
     juce::Label exciteModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> exciteModeAttachment;
@@ -515,7 +571,7 @@ private:
     juce::Image backgroundImage;
     juce::Label versionLabel;
     juce::Label logoHitArea;
-    static constexpr std::size_t moduleCount = 11;
+    static constexpr std::size_t moduleCount = 12;
     std::array<juce::ToggleButton, moduleCount> moduleSelectors;
     std::array<juce::ToggleButton, moduleCount> modulePowerButtons;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, moduleCount> modulePowerAttachments;
