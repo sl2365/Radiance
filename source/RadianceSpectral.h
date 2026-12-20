@@ -13,7 +13,7 @@ namespace radiancefx
 class Spectral
 {
 public:
-    enum Mode { balance, contrast, detail, reveal, smooth, count };
+    enum Mode { balance, contrast, detail, reveal, smooth, resonance, dynamics, count };
     using Weights = std::array<float, count>;
     static constexpr std::size_t bandCount = 6;
     using Bands = std::array<float, bandCount>;
@@ -21,6 +21,7 @@ public:
     {
         float tilt = 0.0f, focus = 2.6f, width = 1.0f, range = 1.0f;
         float lift = 0.5f, cut = 0.5f, attack = 0.5f;
+        float sensitivity = 0.5f, dynamicAttack = 0.5f, sustain = 0.0f, boostFloor = 0.0f;
     };
     // Convert the frequency to a position on the approximately logarithmic
     // six-band grid. The processor caches and smooths this coordinate.
@@ -169,6 +170,32 @@ private:
                 const float body = 0.45f + 0.16f * static_cast<float>(i);
                 delta += w[detail] * (body + (8.8f * controls.attack) * attack);
             }
+            if (w[resonance] > 0.0f)
+            {
+                // Local prominence rather than global band balance: detect
+                // broad peaks compared to their adjacent frequency bands.
+                // Edge bands use the one available neighbour.
+                const float neighbour = i == 0 ? slow[1]
+                    : i + 1 == bandCount ? slow[i - 1]
+                    : 0.5f * (slow[i - 1] + slow[i + 1]);
+                const float prominence = (slow[i] - neighbour) / (slow[i] + neighbour + 0.0000001f);
+                const float threshold = 0.48f - 0.43f * controls.sensitivity;
+                const float excess = std::clamp((prominence - threshold) / (1.0f - threshold), 0.0f, 1.0f);
+                const float activity = slow[i] / (slow[i] + mean * 0.04f + 0.0000001f);
+                delta -= w[resonance] * std::min(0.95f, 1.35f * excess * activity * (2.0f * controls.cut));
+            }
+            if (w[dynamics] > 0.0f)
+            {
+                // Complementary attack/body masks for every band, with
+                // independent bipolar shaping (unlike boost-only Detail).
+                const float onset = std::clamp(3.0f * (fast[i] - slow[i])
+                    / (fast[i] + slow[i] + 0.0000001f), 0.0f, 1.0f);
+                const float activity = (fast[i] + slow[i])
+                    / (fast[i] + slow[i] + mean * 0.04f + 0.0000001f);
+                const float attackGain = controls.dynamicAttack * (controls.dynamicAttack < 0.0f ? 0.95f : 4.6f);
+                const float sustainGain = controls.sustain * (controls.sustain < 0.0f ? 0.95f : 3.0f);
+                delta += w[dynamics] * activity * (attackGain * onset + sustainGain * (1.0f - onset));
+            }
             // TILT applies a broad signed tonal bias to the correction;
             // WIDTH=100% includes all six bands, otherwise FOCUS positions
             // the smoothly weighted region on the logarithmic band grid.
@@ -183,6 +210,15 @@ private:
                 const float span = 0.45f + 2.5f * controls.width;
                 const float d = (static_cast<float>(i) - controls.focus) / span;
                 delta *= controls.width + (1.0f - controls.width) / (1.0f + d * d);
+            }
+            // Optional per-band level floor restrains upward corrections
+            // on very quiet material without gating or attenuating dry audio.
+            // OFF (zero linear threshold) leaves the old calculation intact.
+            if (controls.boostFloor > 0.0f && delta > 0.0f)
+            {
+                const float t = std::clamp((slow[i] - controls.boostFloor)
+                    / controls.boostFloor, 0.0f, 1.0f);
+                delta *= t * t * (3.0f - 2.0f * t);
             }
             // Bound the correction, not the signal itself. RANGE is a
             // maximum gain-change control rather than another wet mix.

@@ -74,7 +74,7 @@ public:
     { kickFindCaptureRequested.store(requested, std::memory_order_relaxed); }
     void setExciteDisplayEnabled(bool enabled) noexcept
     { exciteDisplayEnabled.store(enabled, std::memory_order_relaxed); }
-    bool readExciteDisplay(radiancefx::excitedisplay::Frame& frame) noexcept
+    bool readExciteDisplay(radiancefx::excitedisplay::ExciteFrame& frame) noexcept
     { return exciteDisplayCapture.read(frame); }
     void setBassDisplayEnabled(bool enabled) noexcept
     { bassDisplayEnabled.store(enabled, std::memory_order_relaxed); }
@@ -252,7 +252,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 33;
+    static constexpr int stateSchemaVersion = 36;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -266,6 +266,11 @@ private:
         std::atomic<float>* exciteOrder = nullptr;
         std::atomic<float>* exciteTone = nullptr;
         std::atomic<float>* exciteDynamics = nullptr;
+        std::atomic<float>* exciteBandFrequency = nullptr;
+        std::atomic<float>* exciteBandwidth = nullptr;
+        std::atomic<float>* exciteSecond = nullptr;
+        std::atomic<float>* exciteThird = nullptr;
+        std::atomic<float>* exciteFourth = nullptr;
         std::atomic<float>* bassAmount = nullptr;
         std::atomic<float>* bassFrequency = nullptr;
         std::atomic<float>* bassMode = nullptr;
@@ -327,6 +332,10 @@ private:
         std::atomic<float>* spectralLift = nullptr;
         std::atomic<float>* spectralCut = nullptr;
         std::atomic<float>* spectralAttack = nullptr;
+        std::atomic<float>* spectralSensitivity = nullptr;
+        std::atomic<float>* spectralDynamicAttack = nullptr;
+        std::atomic<float>* spectralSustain = nullptr;
+        std::atomic<float>* spectralBoostFloor = nullptr;
         std::atomic<float>* transientAttack = nullptr;
         std::atomic<float>* transientSustain = nullptr;
         std::atomic<float>* transientMode = nullptr;
@@ -337,6 +346,9 @@ private:
         std::atomic<float>* transientDetectorFrequency = nullptr;
         std::atomic<float>* transientDecayTime = nullptr;
         std::atomic<float>* transientBodyWeight = nullptr;
+        std::atomic<float>* transientHighAttack = nullptr;
+        std::atomic<float>* transientHighSustain = nullptr;
+        std::atomic<float>* transientAudition = nullptr;
         std::atomic<float>* stereoWidth = nullptr;
         std::atomic<float>* stereoFrequency = nullptr;
         std::atomic<float>* stereoMode = nullptr;
@@ -472,9 +484,10 @@ private:
     LinearSmoother exciteLevel;
     LinearSmoother excitePole;
     LinearSmoother exciteDrive, exciteOrder, exciteTone, exciteDynamics;
+    LinearSmoother exciteBandG, exciteBandK, exciteSecond, exciteThird, exciteFourth;
     std::array<LinearSmoother, radiancefx::Exciter::count> exciteModeWeights;
     std::atomic<bool> exciteDisplayEnabled { false };
-    radiancefx::excitedisplay::Capture exciteDisplayCapture;
+    radiancefx::excitedisplay::ExciteCapture exciteDisplayCapture;
     radiancefx::Exciter exciter;
     radiancefx::Bass bass;
     radiancefx::BassManagement bassManager;
@@ -514,6 +527,8 @@ private:
     LinearSmoother spectralLevel, spectralResponseCoefficient;
     LinearSmoother spectralTilt, spectralFocusPosition, spectralWidth, spectralRange;
     LinearSmoother spectralLift, spectralCut, spectralAttack;
+    LinearSmoother spectralSensitivity, spectralDynamicAttack, spectralSustain, spectralBoostFloor;
+    float lastSpectralBoostFloor = -90.0f;
     float lastSpectralFocus = 0.0f;
     std::atomic<bool> spectralDisplayEnabled { false };
     radiancefx::excitedisplay::SpectralCapture spectralDisplayCapture;
@@ -523,6 +538,7 @@ private:
     LinearSmoother transientAttack, transientSustain;
     LinearSmoother transientSensitivity, transientAttackTime, transientSustainTime, transientSoftness;
     LinearSmoother transientDetectorCoefficient, transientDecayTime, transientBodyWeight;
+    LinearSmoother transientHighAttack, transientHighSustain, transientAuditionAttack, transientAuditionSustain;
     float lastTransientDetectorFrequency = 0.0f;
     std::atomic<bool> transientDisplayEnabled { false };
     radiancefx::transientdisplay::Capture transientDisplayCapture;
@@ -590,6 +606,7 @@ private:
     // Remember the effective (including sequencer modulation) frequency so
     // expensive coefficient calculations run only when it actually changes.
     float lastExciteFocus = 0.0f, lastBassFrequency = 0.0f;
+    float lastExciteBandFrequency = 0.0f, lastExciteBandwidth = 0.0f;
     float lastAirFrequency = 0.0f, lastWarmthFrequency = 0.0f, lastPresenceFrequency = 0.0f;
     float exciteDcPole = 0.0f, exciteTonePole = 0.0f;
 

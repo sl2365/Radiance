@@ -1,5 +1,37 @@
 # Radiance Changelog
 
+## v1.51.1 — Compact dropdown inset
+
+- Move EXCITE and SPECTRAL MODE and TRANSIENT MODE/AUDITION labels and dropdowns exactly 7 design pixels left. Share a fixed right-inset placement helper; the 90 px boxes now finish 8 px inside the middle FX panel. Keep all knob positions, value windows, font sizes, theme, DSP, README and preset schema 36 unchanged. Record the minimum dropdown inset in AGENTS.md.
+
+## v1.51.0 — SPECTRAL expansion
+
+- Append Resonance (local adjacent-band prominence reduction) and Dynamics (signed per-band attack and sustain shaping), keeping the original five selections and DSP. Add sensitivity, bipolar attack/sustain and an optional boost floor; FLOOR OFF restores the original calculations.
+- Keep the complementary six-band split, stereo-linked gain, control-rate adaptation, no additional latency, standard display and shared compact grid. All relevant parameters fit in fixed cells without text compression.
+- Append targets 160–163 and advance schema to 36; older host-state migration retained. Update the development Bass Mint pack and regenerate INIT.
+- Standalone resonance sensitivity, onset/body separation, quiet-band floor, neutral transparency, parameter stability, channel isolation and legacy sample-exact tests passed at 32–192 kHz. Windows/PHI build and visual/listening verification pending.
+
+## v1.50.0 — EXCITE expansion
+
+- Append Selective with independent second-, third- and fourth-order generation, tunable source band, nominal bandwidth, Drive, Tone and Dynamics. Preserve the five original mode IDs and their sample-exact DSP. Add only the generated signal; taper nominal harmonics near Nyquist without claiming oversampling or complete alias rejection.
+- Place all EXCITE controls on the shared compact grid with TRANSIENT and DRUMS, retaining natural typography, full value windows, tooltips and standard display dimensions. Show contextual controls in their fixed cells.
+- Use visible-only rolling spectrum capture, retaining 1024-point windows in original modes and extending to 8192–32768 in Selective.
+- Append sequencer targets 155–159; schema 35, previous host-state migration retained. Update the Bass Mint preset pack and regenerate development INIT.
+- Standalone harmonic isolation, band selectivity, neutral output, channel isolation, stability, spectrum capture, and sample-exact original-mode tests passed at 32–192 kHz. Windows/PHI build and visual/listening verification pending.
+
+## v1.49.1 — Shared compact FX knob grid
+
+- Align TRANSIENT and DRUMS on the same fixed five-column, 72 px pitch grid with identical row heights and full 72 px value windows. Move the TRANSIENT selectors clear of the fourth knob without narrowing them. Preserve all font sizes, rotary body dimensions, displays, tooltips, theme settings, DSP and preset schema 34.
+- Record the two-grid standard in AGENTS.md; dense legacy layouts are unchanged pending a separate rearrangement.
+
+## v1.49.0 — TRANSIENT expansion
+
+- Append Adaptive and Multiband to the five existing transient modes. Adaptive adjusts sensitivity and recovery to programme activity. Multiband applies independent, stereo-linked low/high-band attack and sustain gain through a complementary crossover, without additional latency.
+- Add HI ATT, HI SUS and AUDITION (All, Attack, Sustain). Audition uses complementary detector masks, also at neutral shaping; All retains normal processing. Compact knobs keep relevant controls on one page with naturally sized headers and wide value windows.
+- Append sequencer targets 153–154; advance preset schema to 34 while retaining host migration. Regenerate the development INIT and use the updated Bass Mint preset pack.
+- Remove fixed Radiance release-version references from the README; keep release history here and preserve the README layout and dependency requirements.
+- Standalone strength, complementary audition, band isolation, neutral transparency, finite sweeps and legacy sample-exact tests pass at 32–192 kHz. Windows/PHI build, visual and listening verification pending.
+
 ## v1.48.1 — Full-width rotary value windows
 
 - Widen standard-size rotary slider containers and their editable value windows to 76 design pixels, resolving STEREO FREQ, RESP and DELAY clipping and providing the same room on other standard FX knobs. Preserve knob centres, height, fonts, units, precision, captions, existing compact layouts and all DSP. Schema remains 33; the v1.48.0 presets remain valid.

@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 152> targets
+inline constexpr std::array<TargetInfo, 163> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -222,7 +222,18 @@ inline constexpr std::array<TargetInfo, 152> targets
     { "bassShelf", "Bass Shelf" },
     { "bassClarity", "Bass Clarity" },
     { "stereoDelay", "Stereo Delay" },
-    { "stereoLowWidth", "Stereo Low Width" }
+    { "stereoLowWidth", "Stereo Low Width" },
+    { "transientHighAttack", "Transient High Attack" },
+    { "transientHighSustain", "Transient High Sustain" },
+    { "exciteBandFrequency", "Excite Band Frequency" },
+    { "exciteBandwidth", "Excite Bandwidth" },
+    { "exciteSecond", "Excite Second Harmonic" },
+    { "exciteThird", "Excite Third Harmonic" },
+    { "exciteFourth", "Excite Fourth Harmonic" },
+    { "spectralSensitivity", "Spectral Sensitivity" },
+    { "spectralDynamicAttack", "Spectral Dynamic Attack" },
+    { "spectralSustain", "Spectral Sustain" },
+    { "spectralBoostFloor", "Spectral Boost Floor" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -365,6 +376,17 @@ inline constexpr int bassShelfTargetChoice = 149;
 inline constexpr int bassClarityTargetChoice = 150;
 inline constexpr int stereoDelayTargetChoice = 151;
 inline constexpr int stereoLowWidthTargetChoice = 152;
+inline constexpr int transientHighAttackTargetChoice = 153;
+inline constexpr int transientHighSustainTargetChoice = 154;
+inline constexpr int exciteBandFrequencyTargetChoice = 155;
+inline constexpr int exciteBandwidthTargetChoice = 156;
+inline constexpr int exciteSecondTargetChoice = 157;
+inline constexpr int exciteThirdTargetChoice = 158;
+inline constexpr int exciteFourthTargetChoice = 159;
+inline constexpr int spectralSensitivityTargetChoice = 160;
+inline constexpr int spectralDynamicAttackTargetChoice = 161;
+inline constexpr int spectralSustainTargetChoice = 162;
+inline constexpr int spectralBoostFloorTargetChoice = 163;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {

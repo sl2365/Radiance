@@ -12,12 +12,14 @@ namespace radiancefx
 class Transient
 {
 public:
-    enum Mode { classic, punch, tail, snap, body, count };
+    enum Mode { classic, punch, tail, snap, body, adaptive, multiband, count };
     using Weights = std::array<float, count>;
     struct Settings
     {
         float sensitivity = 0.5f, attackTime = 22.0f, sustainTime = 45.0f, softness = 0.0f;
         float detectorCoefficient = 0.0f, decayTime = 180.0f, bodyWeight = 0.5f;
+        float highAttack = 0.0f, highSustain = 0.0f;
+        float auditionAttack = 0.0f, auditionSustain = 0.0f;
     };
     static float frequencyCoefficient(float hz, double sampleRate) noexcept
     {
@@ -44,6 +46,11 @@ public:
         // and a decay mask to favour sustained rather than falling material.
         tuning[snap] = { decay(0.015), step(0.016), step(0.040), step(0.0012), step(0.006), step(0.0010), hold(0.018) };
         tuning[body] = { decay(0.020), step(0.035), step(0.075), step(0.0014), step(0.009), step(0.0010), hold(0.020) };
+        tuning[adaptive] = { decay(0.018), step(0.025), step(0.065), step(0.0012), step(0.008), step(0.0010), hold(0.018) };
+        tuning[multiband] = { decay(0.024), step(0.035), step(0.075), step(0.0014), step(0.009), step(0.0010), hold(0.022) };
+        highTuning = { decay(0.012), step(0.016), step(0.042), step(0.0011), step(0.006), step(0.0010), hold(0.012) };
+        activityRise = step(0.140);
+        activityFall = step(0.260);
         programmeHoldSamples = hold(0.350);
         programmeDecay = decay(0.600);
         reserveAttack = step(0.012);
@@ -58,6 +65,8 @@ public:
     void reset() noexcept
     {
         detectors = {};
+        highDetector = {};
+        multiLowL = multiLowR = activity = 0.0f;
         lowL = lowR = snapLowL = snapLowR = 0.0f;
         headroomPeak = 0.0f;
         reserve = smoothedReserve = 1.0f;
@@ -80,6 +89,11 @@ public:
             : 1.0f - (1.0f - tailDecay) * (180.0f / controls.decayTime);
         float delta = 0.0f;
         float maxBoost = 0.0f;
+        const bool audition = controls.auditionAttack > 0.0f || controls.auditionSustain > 0.0f;
+        float auditionMask = 0.0f;
+        // Existing modes retain their original gain calculation. Accumulate
+        // the complementary onset mask only when an audition is requested.
+
         // Long linked programme peak history is shared by all modes. Its
         // slow reserve never derives a gain correction from an audio sample.
         trackPeak(peak, headroomPeak, programmeHoldRemaining, programmeHoldSamples, programmeDecay);
@@ -88,6 +102,7 @@ public:
         {
             auto& d = detectors[classic];
             const float a = d.advance(peak, tuning[classic], attackScale, sustainScale, softnessScale, sens);
+            if (audition) auditionMask += weights[classic] * a;
             const float attackGain = attackDepth(attack, 5.2f);
             const float sustainGain = sustainDepth(sustain, 4.0f);
             maxBoost += weights[classic] * std::max(0.0f, std::max(attackGain, sustainGain));
@@ -112,6 +127,7 @@ public:
             }
             auto& d = detectors[punch];
             const float a = d.advance(0.65f * lowPeak + 0.35f * peak, tuning[punch], attackScale, sustainScale, softnessScale, sens);
+            if (audition) auditionMask += weights[punch] * a;
             const float attackGain = attackDepth(attack, 7.0f);
             const float sustainGain = sustainDepth(sustain, 3.6f);
             maxBoost += weights[punch] * std::max(0.0f, std::max(attackGain, sustainGain));
@@ -135,6 +151,7 @@ public:
                 / (d.history + 0.0000001f), 0.0f, 1.0f);
             d.tailMask += tailMaskStep * (decay - d.tailMask);
             const float hold = (1.0f - a) * (0.30f + 0.70f * d.tailMask);
+            if (audition) auditionMask += weights[tail] * a;
             const float attackGain = attackDepth(attack, 4.6f);
             const float sustainGain = sustainDepth(sustain, 5.6f);
             maxBoost += weights[tail] * std::max(0.0f, std::max(attackGain, sustainGain));
@@ -160,6 +177,7 @@ public:
             auto& d = detectors[snap];
             const float a = d.advance(0.82f * highPeak + 0.18f * peak, tuning[snap],
                 attackScale, sustainScale, softnessScale, sens);
+            if (audition) auditionMask += weights[snap] * a;
             const float attackGain = attackDepth(attack, 7.5f);
             const float sustainGain = sustainDepth(sustain, 4.1f);
             maxBoost += weights[snap] * std::max(0.0f, std::max(attackGain, sustainGain));
@@ -181,12 +199,58 @@ public:
             d.tailMask += tailMaskStep * (falling - d.tailMask);
             const float reject = 0.95f * controls.bodyWeight;
             const float plateau = (1.0f - a) * (1.0f - reject * d.tailMask);
+            if (audition) auditionMask += weights[body] * a;
             const float attackGain = attackDepth(attack, 5.5f);
             const float sustainGain = sustainDepth(sustain, 6.0f);
             maxBoost += weights[body] * std::max(0.0f, std::max(attackGain, sustainGain));
             delta += weights[body] * (attackGain * a + sustainGain * plateau);
         }
         else detectors[body] = {};
+
+        if (weights[adaptive] > 0.0f)
+        {
+            // Slow programme activity relative to the linked instantaneous
+            // detector peak lets isolated onsets stand out while shortening
+            // recovery and reducing onset emphasis on sustained material.
+            auto& d = detectors[adaptive];
+            activity += (peak > activity ? activityRise : activityFall) * (peak - activity);
+            const float density = std::clamp(activity / (d.peak + activity + 0.0000001f), 0.0f, 1.0f);
+            const float a = d.advance(peak, tuning[adaptive],
+                attackScale * (0.75f + 0.75f * density),
+                sustainScale * (0.85f + 0.70f * density), softnessScale,
+                std::clamp(sens + 0.35f - 0.70f * density, -0.5f, 0.5f));
+            const float attackGain = attackDepth(attack, 6.5f);
+            const float sustainGain = sustainDepth(sustain, 4.8f);
+            maxBoost += weights[adaptive] * std::max(0.0f, std::max(attackGain, sustainGain));
+            delta += weights[adaptive] * (attackGain * a + sustainGain * (1.0f - a));
+            if (audition) auditionMask += weights[adaptive] * a;
+        }
+        else { detectors[adaptive] = {}; activity = 0.0f; }
+
+        float lowDelta = 0.0f, highDelta = 0.0f, lowMask = 0.0f, highMask = 0.0f;
+        float lowBoost = 0.0f, highBoost = 0.0f;
+        const bool split = weights[multiband] > 0.0f;
+        if (split)
+        {
+            // Complementary low/high split: no additional dry delay, separate
+            // stereo-linked detectors and independently controlled gain masks.
+            multiLowL += detectorStep * (left - multiLowL);
+            if (stereo) multiLowR += detectorStep * (right - multiLowR);
+            const float lowPeak = stereo ? std::max(std::abs(multiLowL), std::abs(multiLowR)) : std::abs(multiLowL);
+            const float highPeak = stereo ? std::max(std::abs(left - multiLowL), std::abs(right - multiLowR)) : std::abs(left - multiLowL);
+            const float aLow = detectors[multiband].advance(lowPeak, tuning[multiband],
+                attackScale, sustainScale, softnessScale, sens);
+            const float aHigh = highDetector.advance(highPeak, highTuning,
+                attackScale, sustainScale, softnessScale, sens);
+            const float al = attackDepth(attack, 6.5f), sl = sustainDepth(sustain, 4.6f);
+            const float ah = attackDepth(controls.highAttack, 6.5f), sh = sustainDepth(controls.highSustain, 4.6f);
+            lowDelta = weights[multiband] * (al * aLow + sl * (1.0f - aLow));
+            highDelta = weights[multiband] * (ah * aHigh + sh * (1.0f - aHigh));
+            lowBoost = weights[multiband] * std::max(0.0f, std::max(al, sl));
+            highBoost = weights[multiband] * std::max(0.0f, std::max(ah, sh));
+            if (audition) { lowMask = weights[multiband] * aLow; highMask = weights[multiband] * aHigh; }
+        }
+        else { detectors[multiband] = {}; highDetector = {}; multiLowL = multiLowR = 0.0f; }
 
         float gain = std::max(0.06f, 1.0f + delta);
         // A slow programme-level reserve protects headroom without applying a
@@ -198,11 +262,28 @@ public:
             + 0.50f * std::clamp((headroomPeak - 0.62f) / 0.38f, 0.0f, 1.0f);
         reserve += (targetReserve > reserve ? reserveAttack : reserveRelease) * (targetReserve - reserve);
         smoothedReserve += reserveSmooth * (reserve - smoothedReserve);
-        if (maxBoost > 0.0f)
-            gain /= 1.0f + maxBoost * smoothedReserve;
-        left *= gain;
-        if (stereo)
-            right *= gain;
+        if (split)
+        {
+            float lowGain = std::max(0.06f, 1.0f + delta + lowDelta) / (1.0f + (maxBoost + lowBoost) * smoothedReserve);
+            float highGain = std::max(0.06f, 1.0f + delta + highDelta) / (1.0f + (maxBoost + highBoost) * smoothedReserve);
+            if (audition)
+            {
+                lowGain *= auditionGain(auditionMask + lowMask, controls);
+                highGain *= auditionGain(auditionMask + highMask, controls);
+            }
+            // Difference form leaves a truly neutral band split transparent.
+            left = left * highGain + multiLowL * (lowGain - highGain);
+            if (stereo) right = right * highGain + multiLowR * (lowGain - highGain);
+        }
+        else
+        {
+            if (maxBoost > 0.0f)
+                gain /= 1.0f + maxBoost * smoothedReserve;
+            if (audition) gain *= auditionGain(auditionMask, controls);
+            left *= gain;
+            if (stereo)
+                right *= gain;
+        }
     }
 
     // Preserve the original standalone entry point at neutral defaults.
@@ -261,12 +342,22 @@ private:
         }
     };
 
+    static float auditionGain(float mask, const Settings& controls) noexcept
+    {
+        mask = std::clamp(mask, 0.0f, 1.0f);
+        // Attack and sustain are complementary, including when crossfading.
+        return std::clamp(1.0f - controls.auditionAttack * (1.0f - mask)
+                    - controls.auditionSustain * mask, 0.0f, 1.0f);
+    }
     static float attackDepth(float value, float boost) noexcept
     { return value * (value >= 0.0f ? boost : 0.94f); }
 
     static float sustainDepth(float value, float boost) noexcept
     { return value * (value >= 0.0f ? boost : 0.94f); }
 
+    Tuning highTuning {};
+    Detector highDetector {};
+    float multiLowL = 0.0f, multiLowR = 0.0f, activity = 0.0f, activityRise = 0.0f, activityFall = 0.0f;
     std::array<Tuning, count> tuning {};
     std::array<Detector, count> detectors {};
     float lowStep = 0.0f, tailDecay = 0.0f, tailMaskStep = 0.0f;

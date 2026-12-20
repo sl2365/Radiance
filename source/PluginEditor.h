@@ -283,6 +283,11 @@ private:
     Dial* exciteOrderDial = nullptr;
     Dial* exciteToneDial = nullptr;
     Dial* exciteDynamicsDial = nullptr;
+    Dial* exciteBandFrequencyDial = nullptr;
+    Dial* exciteBandwidthDial = nullptr;
+    Dial* exciteSecondDial = nullptr;
+    Dial* exciteThirdDial = nullptr;
+    Dial* exciteFourthDial = nullptr;
     template<std::size_t Capacity, int Engine>
     class EngineSpectrumView final : public juce::Component
     {
@@ -299,7 +304,7 @@ private:
         radiancefx::excitedisplay::FrameT<Capacity> frame;
         radiancefx::excitedisplay::AnalyserT<Capacity> analyser;
         radiancefx::excitedisplay::SpectrumT<Capacity> inputDb {}, addedDb {};
-        std::size_t windowLength = Capacity;
+        std::size_t windowLength = Engine == 0 ? radiancefx::excitedisplay::size : Capacity;
         struct SpectrumColumn
         {
             std::size_t lo = 0, hi = 0;
@@ -315,7 +320,7 @@ private:
         int staleTicks = 10;
         bool live = false;
     };
-    using ExciteSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::size, 0>;
+    using ExciteSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::bassCapacity, 0>;
     using BassSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::bassCapacity, 1>;
     using AirSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::size, 2>;
     using WarmthSpectrumView = EngineSpectrumView<radiancefx::excitedisplay::warmthCapacity, 3>;
@@ -452,6 +457,10 @@ private:
     Dial* spectralLiftDial = nullptr;
     Dial* spectralCutDial = nullptr;
     Dial* spectralAttackDial = nullptr;
+    Dial* spectralSensitivityDial = nullptr;
+    Dial* spectralDynamicAttackDial = nullptr;
+    Dial* spectralSustainDial = nullptr;
+    Dial* spectralBoostFloorDial = nullptr;
     SteppedComboBox spectralModeBox;
     juce::Label spectralModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> spectralModeAttachment;
@@ -464,6 +473,11 @@ private:
     Dial* transientDetectorFrequencyDial = nullptr;
     Dial* transientDecayTimeDial = nullptr;
     Dial* transientBodyWeightDial = nullptr;
+    Dial* transientHighAttackDial = nullptr;
+    Dial* transientHighSustainDial = nullptr;
+    SteppedComboBox transientAuditionBox;
+    juce::Label transientAuditionLabel;
+    std::unique_ptr<dca::SortedChoiceAttachment> transientAuditionAttachment;
     SteppedComboBox transientModeBox;
     juce::Label transientModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> transientModeAttachment;

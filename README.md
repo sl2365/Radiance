@@ -15,7 +15,7 @@
 
 # Introduction
 
-**Radiance** is a Windows x64 VST3 enhancement plugin by Dead Channel Audio. Version 1.48.1 includes twelve independently switchable engines that provide harmonic excitation, bass and air enhancement, tonal shaping, transient control, stereo and phase processing, loudness maximisation, and dedicated kick and drum enhancement.
+**Radiance** is a Windows x64 VST3 enhancement plugin by Dead Channel Audio. It includes twelve independently switchable engines that provide harmonic excitation, bass and air enhancement, tonal shaping, transient control, stereo and phase processing, loudness maximisation, and dedicated kick and drum enhancement.
 
 Use individual engines for subtle correction or combine them for more creative sound shaping. Three sequencers and an independent Gate provide rhythmic modulation and processing.
 
@@ -77,18 +77,26 @@ Adds harmonics to improve definition and brightness. Level-adaptive generation k
 | Balanced | Combines the original even and odd generators. |
 | Even | DC-corrected rectifier-based even harmonics. |
 | Odd | Peak-normalised odd harmonics. |
+| Selective | Generates independently adjustable second-, third- and fourth-order harmonics from a selected source band. |
 | Silk | Smooth, predominantly second-harmonic colour with controlled odd harmonics. |
 
 | Control | Function |
 | --- | --- |
 | AMOUNT | 0–100%; blends the generated signal into the original. |
-| FOCUS | 800 Hz–10 kHz; selects the processing region. |
-| DRIVE | 0–100%; excitation strength and curve (50% neutral). |
-| ORDER | 0–100%; emphasises higher harmonics, including fifth-order content in Odd. |
+| FOCUS | 800 Hz–10 kHz; selects the processing region in the original modes. |
+| DRIVE | 0–100%; excitation strength and curve (50% neutral). In Selective, changes the generated harmonic level. |
+| ORDER | 0–100%; emphasises higher harmonics in the original modes, including fifth-order content in Odd. |
+| FREQ | Selective: 80–4000 Hz; centre of the source band (default 1000 Hz). |
+| WIDTH | Selective: 0.5–3 octaves; nominal source band width (default 1.5 octaves). The cascaded filters concentrate excitation. |
+| 2ND | Selective: 0–100%; second-order harmonic level (default 50%). |
+| 3RD | Selective: 0–100%; third-order harmonic level (default 0%). |
+| 4TH | Selective: 0–100%; fourth-order harmonic level (default 0%). |
 | TONE | −100% to 100%; darkens or brightens only the added signal. |
 | DYN | −100% to 100%; favours body/decays when negative or attacks when positive. |
 
-**Try:** Silk for smooth brightness, or Odd with higher ORDER for a stronger edge. The nonlinear processing is not oversampled.
+**Try:** Silk for smooth brightness, or Odd with higher ORDER for a stronger edge. In Selective, tune FREQ to the source region, adjust WIDTH to isolate it, then raise 2ND, 3RD or 4TH independently. The generated content is added to the unfiltered original; all three harmonic levels at zero give no added signal.
+
+Selective uses level-tracked polynomial excitation. Higher orders are tapered as their nominal centre approaches Nyquist; the nonlinear processing is not oversampled, so broad and multi-tone input can still generate aliasing and intermodulation.
 
 *Original-mode settings:* DRIVE 50%; ORDER, TONE and DYN 0%.
 
@@ -234,6 +242,8 @@ Uses six broad, adaptive frequency bands to rebalance the signal. Stereo-linked 
 | Balance | Reduces dominant bands and lifts weaker bands. |
 | Contrast | Exaggerates the existing tonal balance by boosting dominant bands and reducing weaker ones. |
 | Detail | Follows each band's dynamics, reinforcing attacks and sustained upper-band detail. |
+| Dynamics | Independent bipolar attack and sustain shaping in each of the six bands. |
+| Resonance | Reduces broad peaks that dominate neighbouring bands rather than comparing every band with the global average. |
 | Reveal | Upward-only enhancement of quieter active bands, avoiding near-empty bands. |
 | Smooth | Downward-only restraint of dominant bands and excessive attacks. |
 
@@ -246,40 +256,48 @@ Uses six broad, adaptive frequency bands to rebalance the signal. Stereo-linked 
 | FOCUS | 60–14580 Hz; centre of the processing region. |
 | WIDTH | Narrows processing around FOCUS; 100% includes all bands and makes FOCUS inactive. |
 | LIFT | Balance / Reveal: upward gain. |
-| CUT | Contrast / Smooth: downward gain. |
-| ATTACK | Detail: per-band transient enhancement. |
+| CUT | Contrast / Smooth / Resonance: downward gain. |
+| ATTACK | Detail: per-band transient enhancement (0–100%). Dynamics: signed onset shaping (−100% to 100%, default 50%). |
+| SUSTAIN | Dynamics: signed body and decay shaping (−100% to 100%, default 0%). |
+| SENS | Resonance: 0–100%; sensitivity to local band prominence (default 50%). |
+| FLOOR | OFF or approximately −90 to −24 dB; the per-band mean-absolute level below which upward correction is suppressed. Above the threshold, upward correction returns smoothly. No effect on downward corrections (default OFF). |
 
 The six bands are separated at approximately 120 Hz, 360 Hz, 1.08 kHz, 3.24 kHz and 9.72 kHz (adjusted for lower sample rates). WIDTH changes the weighting without moving these crossovers.
 
-**Try:** Balance on uneven mixes, Reveal for buried detail or Smooth for excessive resonances. The INPUT/OUTPUT spectrum shows both boosts and cuts.
+**Try:** Balance on uneven mixes, Reveal for buried detail or Smooth for broad tonal restraint. Resonance targets prominent broad bands relative to their neighbours; it is not a narrow-band resonance remover. Dynamics can tighten tails or soften/reinforce onsets within the FOCUS/WIDTH region. Use FLOOR to avoid boosting very quiet material. The INPUT/OUTPUT spectrum shows both boosts and cuts.
 
 *Original-mode settings:* TILT 0%; WIDTH and RANGE 100%; contextual controls 50%.
 
 ### TRANSIENT
 
-Shapes the attack, body and decay of sounds with two independent bipolar controls. The gain envelope is rounded to reduce harsh modulation, and stereo-linked detection preserves left/right balance without crossfeeding audio.
+Shapes the attack, body and decay of sounds with independent bipolar controls, including separate low/high-band shaping in Multiband. The gain envelope is rounded to reduce harsh modulation, and stereo-linked detection preserves left/right balance without crossfeeding audio.
 
 | Mode | Description |
 | --- | --- |
+| Adaptive | Adjusts onset sensitivity and recovery to programme activity. |
 | Body | Favours held sound over falling tails. |
 | Classic | General-purpose broadband transient shaping. |
+| Multiband | Complementary low/high split, with independent stereo-linked attack and sustain shaping for each band. |
 | Punch | Longer, low-mid-weighted onset detection for kicks and percussion. |
 | Snap | High-mid onset detection for crisp articulation; applies broadband gain. |
 | Tail | Peak-history detection favours falling tails over body. |
 
 | Control | Function |
 | --- | --- |
-| ATTACK | −100% to 100%; softens or sharpens onsets. |
-| SUSTAIN | −100% to 100%; tightens or extends body/decay. |
+| ATTACK | −100% to 100%; softens or sharpens onsets. Controls the low band in Multiband. |
+| SUSTAIN | −100% to 100%; tightens or extends body/decay. Controls the low band in Multiband. |
 | SENS | 0–100%; relative onset sensitivity, not a fixed threshold (default 50%). |
 | AT TIME | 8–100 ms; attack recognition duration (default 22 ms). |
 | SU TIME | 15–250 ms; body detector recovery, varying by mode (default 45 ms). |
 | SOFT | 0–100%; rounds gain transitions without low-pass filtering (default 0%). |
-| FREQ | Punch / Snap: 150–4000 Hz; onset detector crossover (default 650 Hz). |
+| FREQ | 150–4000 Hz; detector crossover in Punch/Snap, audio crossover in Multiband (default 650 Hz). |
 | DECAY | Tail: 60–600 ms; peak history duration (default 180 ms). |
 | BODY | Body: 0–100%; preference for held sound over falling tails (default 50%). |
+| HI ATT | Multiband: −100% to 100%; independent high-band attack (default 0%). |
+| HI SUS | Multiband: −100% to 100%; independent high-band sustain (default 0%). |
+| AUDITION | All, Attack or Sustain. Complementary detected onset/body masks isolate portions of the shaped signal, even at neutral shaping; this is not source separation. Select All for ordinary processing. |
 
-**Try:** Positive ATTACK and negative SUSTAIN for punch and separation, or the opposite for a softer, fuller sound. Both controls at 0% are neutral.
+**Try:** Positive ATTACK and negative SUSTAIN for punch and separation, or the opposite for a softer, fuller sound. All shaping controls at 0% with AUDITION set to All are neutral.
 
 A stronger onset detector and wider attack/sustain boost range make shaping more pronounced in every mode. A slow programme-level headroom reserve retains more of the intended boost at normal levels and increases compensation near full scale; negative-only shaping retains its direct reduction.
 
@@ -475,7 +493,7 @@ Each display describes its own engine, including any processing applied by earli
 
 | Display | What it shows | Range / analysis |
 | --- | --- | --- |
-| EXCITE | INPUT and generated ADDED signal, including overlapping source frequencies | 1024-point FFT |
+| EXCITE | INPUT and generated ADDED signal, including overlapping source frequencies | 1024-point FFT; Selective uses 8192–32768 points for lower-frequency detail |
 | BASS | INPUT and ADDED; magnitude of both added and removed content | 10 Hz–2 kHz; 8192–32768 samples, about 6 Hz resolution at 44.1–192 kHz |
 | AIR | INPUT and ADDED | 500 Hz–20 kHz; 1024 samples |
 | WARMTH | INPUT and ADDED, including Tape attenuation | 30 Hz–10 kHz; 4096–16384 samples |
@@ -498,7 +516,7 @@ Displays capture or calculate data only while their page is visible and their FX
 
 ### Sequencers, Gate and automation
 
-Radiance includes the shared Template v0.1.80 controls.
+Radiance includes the shared Template controls.
 
 | Feature | Operation |
 | --- | --- |
@@ -581,13 +599,13 @@ To replace the artwork, update `Resources/logo.png` and `Resources/background.pn
 
 | Engine | Test and expected result |
 | --- | --- |
-| EXCITE | Compare all five modes and sweep FOCUS/DRIVE on quiet and loud material; audible, distinct harmonic colour. Check the added spectrum and neutral AMOUNT. |
+| EXCITE | Compare the modes, sweep FOCUS/DRIVE, and isolate each Selective harmonic while adjusting FREQ/WIDTH. Check the added spectrum and neutral AMOUNT or all-zero harmonic levels. |
 | BASS | Use tones, single bass notes, drums and complex input. Confirm band selectivity, octave tracking, contextual controls and neutral bypass. |
 | AIR | Audition all five modes; compare upper-band lift, harmonic generation and guard action without cutting dry sibilance. |
 | WARMTH | Check low-mid selectivity, compression, bias and body controls; verify the spectrum measures actual added content. |
 | PRESENCE | Check masking reduction, centre-frequency changes, attack/decay contrast and mode-specific controls. |
-| SPECTRAL | Compare opposite Balance/Contrast responses, Reveal lift, Smooth restraint and Detail attacks; zero RANGE or AMOUNT should be transparent. |
-| TRANSIENT | Use drums, bass and sustained sounds; check signed ATTACK/SUSTAIN, Body/Tail distinction, softened envelopes, centre detents and rolling peak display. |
+| SPECTRAL | Compare opposite Balance/Contrast responses, Reveal lift, Smooth restraint, Detail attacks, Resonance sensitivity, Dynamics attack/sustain and FLOOR. Zero RANGE or AMOUNT should be transparent. |
+| TRANSIENT | Use drums, bass and sustained sounds; check signed ATTACK/SUSTAIN, Body/Tail distinction, Adaptive recovery, independent Multiband shaping, complementary AUDITION modes, softened envelopes, centre detents and rolling peak display. |
 | STEREO | Test identical L/R input, narrow/wide stereo and a mono bus. Verify side generation, mono-sum preservation, frequency focus, correlation and neutral width. |
 | PHASE | Audition all five modes fully wet; verify pure allpass rotation, contour boost/notch, side generation, signed alignment and analytical response; check SPACING at 0%, 100% and 200%, and Stereo Phase LO CUT on bass and high-frequency material. |
 | MAXIMIZE | Check every mode and CLIP blend at full wet and OUT 0 dB; confirm sample-ceiling compliance, gain reduction, LINK and PUMP at minimum/default/maximum, LUFS meter/reset, TARGET convergence/silence and temporary DELTA monitoring. Test quality selectors repeatedly during playback and while stopped, reported dynamic PDC/impulse alignment, bypass, OS aliasing and TP estimates. Test transient/bass protection at both extremes, protection page recall, MATCH against level-matched bypass, and crest/true-peak readings. |
@@ -596,10 +614,14 @@ To replace the artwork, update `Resources/logo.png` and `Resources/background.pn
 
 ### Validation status
 
+SPECTRAL standalone tests at 32–192 kHz confirm sample-exact original modes with FLOOR off, independently audible Resonance sensitivity and Dynamics attack/sustain, floor-controlled quiet-band boost, zero RANGE/AMOUNT transparency, stereo linkage, channel isolation and finite control sweeps.
+
+EXCITE standalone tests at 32–192 kHz verify the original five modes sample-exact during parameter sweeps, distinguish each selected harmonic order, check source-band selectivity, neutral generation, stereo channel isolation, Nyquist tapering, stable sweeps and capture window changes.
+
 The supplied development validation includes standalone DSP tests at multiple input levels and sample rates from 32–192 kHz, covering neutral settings, mode differences, parameter extremes, silence/reset, stable transitions and channel behaviour. Additional checks covered measured display captures and overflow recovery, original-mode equivalence at neutral expanded-control settings, and offline audio replay.
 
-Strong enhancement settings can exceed full scale; replay tests confirmed that OUT trim may be needed. MAXIMIZE met its sample ceiling under the full-wet test conditions. PHASE tests confirmed correspondence between the analytical response and audio processing; v0.1.32 tests at 32–192 kHz verified sample-exact original defaults, new dispersion and guard response, pure integer allpass magnitude, mono sum preservation and stable sweeps, and TRANSIENT tests verified reduced high-frequency artifacts with its slow headroom reserve.
+Strong enhancement settings can exceed full scale; replay tests confirmed that OUT trim may be needed. MAXIMIZE met its sample ceiling under the full-wet test conditions. PHASE tests confirmed correspondence between the analytical response and audio processing; tests at 32–192 kHz verified sample-exact original defaults, new dispersion and guard response, pure integer allpass magnitude, mono sum preservation and stable sweeps, and TRANSIENT tests verified reduced high-frequency artifacts with its slow headroom reserve, unchanged original-mode output, neutral transparency, complementary audition, independent low/high-band shaping and stable parameter sweeps.
 
-KICK standalone tests at 32–192 kHz verified exact zero-shaping transparency, distinct control effects, frequency selectivity, linked stereo and channel isolation, stable parameter sweeps, silence/reset, measured input/output spectrum capture and decaying-tone estimates. Pitch-sweep testing at 48 kHz confirmed the detector can favour the stable tail after the initial sweep. Tone tests at the same five sample rates passed for exact neutral transparency, low-cut/EQ response, distinct DEPTH and HEAT harmonics, channel isolation, mono/stereo linkage, silence/reset and combined parameter sweeps. The exact shared-theme store and complete 53-role XML round-trip, active/default precedence, disk polling, named-theme isolation and legacy fallback were checked with local JUCE stand-ins. Enhance standalone tests at the same five sample rates passed for exact neutral Shape/Tone preservation, multiband and broadband dynamics, onset emphasis, clip ceiling and smooth OFF transition, width mono compatibility, local MIX endpoints, linked mono/stereo response, finite sweeps and silence/reset. Source checks confirmed host-only page persistence, stable existing target indices and byte-identical shared theme and previous DSP headers. DRUMS standalone tests at 32–192 kHz verified exact neutral/dry endpoints, band selectivity, signed changes, linked stereo, channel isolation, measured capture, sweeps and reset. Previous recorded programme material also produced distinct residuals for each shaping control at full settings. Expanded DRUMS tests at the same five rates confirm bit-exact original output at default detector scales even with non-neutral shaping, distinct ATT/REL/SENS settings, stable sweeps, dry and neutral transparency, equal-channel stereo linkage and silence/reset. The v0.1.36 update also verifies independently audible ATT/REL contributions, capture session suspension and fresh-frame restart. A standalone stereo DRUMS benchmark on the test machine measured approximately 20% lower processing time at default timing controls; this is not a full-plugin host CPU measurement. Windows VST3 compilation, host/editor recall testing, GUI/listening verification and full-plugin CPU measurements remain pending.
+KICK standalone tests at 32–192 kHz verified exact zero-shaping transparency, distinct control effects, frequency selectivity, linked stereo and channel isolation, stable parameter sweeps, silence/reset, measured input/output spectrum capture and decaying-tone estimates. Pitch-sweep testing at 48 kHz confirmed the detector can favour the stable tail after the initial sweep. Tone tests at the same five sample rates passed for exact neutral transparency, low-cut/EQ response, distinct DEPTH and HEAT harmonics, channel isolation, mono/stereo linkage, silence/reset and combined parameter sweeps. The exact shared-theme store and complete 53-role XML round-trip, active/default precedence, disk polling, named-theme isolation and legacy fallback were checked with local JUCE stand-ins. Enhance standalone tests at the same five sample rates passed for exact neutral Shape/Tone preservation, multiband and broadband dynamics, onset emphasis, clip ceiling and smooth OFF transition, width mono compatibility, local MIX endpoints, linked mono/stereo response, finite sweeps and silence/reset. Source checks confirmed host-only page persistence, stable existing target indices and byte-identical shared theme and previous DSP headers. DRUMS standalone tests at 32–192 kHz verified exact neutral/dry endpoints, band selectivity, signed changes, linked stereo, channel isolation, measured capture, sweeps and reset. Previous recorded programme material also produced distinct residuals for each shaping control at full settings. Expanded DRUMS tests at the same five rates confirm bit-exact original output at default detector scales even with non-neutral shaping, distinct ATT/REL/SENS settings, stable sweeps, dry and neutral transparency, equal-channel stereo linkage and silence/reset. Further tests verify independently audible ATT/REL contributions, capture session suspension and fresh-frame restart. A standalone stereo DRUMS benchmark on the test machine measured approximately 20% lower processing time at default timing controls; this is not a full-plugin host CPU measurement. Windows VST3 compilation, host/editor recall testing, GUI/listening verification and full-plugin CPU measurements remain pending.
 
 See [Changelog.md](Changelog.md) for development history.

@@ -544,6 +544,9 @@ juce::Result RadianceAudioProcessor::validateAndPrepareState(juce::ValueTree& st
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 35) return 159; // Host project migration only.
+            if (schema == 34) return 154; // Host project migration only.
+            if (schema == 33) return 152; // Host project migration only.
             if (schema == 32) return 150; // Host project migration only.
             if (schema == 31) return 146; // Host project migration only.
             if (schema == 30) return 143; // Host project migration only.
@@ -717,7 +720,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteFocus", 1), "Excite Focus",
         focusRange, 3500.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("exciteMode", 1), "Excite Mode",
-        juce::StringArray { "Balanced", "Even", "Odd", "Adaptive", "Silk" }, 0));
+        juce::StringArray { "Balanced", "Even", "Odd", "Adaptive", "Silk", "Selective" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteDrive", 1), "Excite Drive",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteOrder", 1), "Excite Order",
@@ -827,7 +830,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralResponse", 1), "Spectral Response",
         spectralResponseRange, 70.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("spectralMode", 1), "Spectral Mode",
-        juce::StringArray { "Balance", "Contrast", "Detail", "Reveal", "Smooth" }, 0));
+        juce::StringArray { "Balance", "Contrast", "Detail", "Reveal", "Smooth", "Resonance", "Dynamics" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralTilt", 1), "Spectral Tilt",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     auto spectralFocusRange = juce::NormalisableRange<float>(60.0f, 14580.0f, 0.0f);
@@ -849,7 +852,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSustain", 1), "Transient Sustain",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("transientMode", 1), "Transient Mode",
-        juce::StringArray { "Classic", "Punch", "Tail", "Snap", "Body" }, 0));
+        juce::StringArray { "Classic", "Punch", "Tail", "Snap", "Body", "Adaptive", "Multiband" }, 0));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("transientSensitivity", 1), "Transient Sensitivity",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
     auto transientAttackTimeRange = juce::NormalisableRange<float>(8.0f, 100.0f, 0.0f);
@@ -1194,6 +1197,36 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoLowWidth", 1), "Stereo Low Width",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
 
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("transientHighAttack", 1), "Transient High Attack",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("transientHighSustain", 1), "Transient High Sustain",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("transientAudition", 1), "Transient Audition",
+        juce::StringArray { "All", "Attack", "Sustain" }, 0));
+
+    auto exciteBandRange = juce::NormalisableRange<float>(80.0f, 4000.0f, 0.0f);
+    exciteBandRange.setSkewForCentre(600.0f);
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteBandFrequency", 1), "Excite Band Frequency",
+        exciteBandRange, 1000.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteBandwidth", 1), "Excite Bandwidth",
+        juce::NormalisableRange<float>(0.5f, 3.0f, 0.0f), 1.5f, juce::AudioParameterFloatAttributes().withLabel("oct")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteSecond", 1), "Excite Second Harmonic",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteThird", 1), "Excite Third Harmonic",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("exciteFourth", 1), "Excite Fourth Harmonic",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralSensitivity", 1), "Spectral Sensitivity",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralDynamicAttack", 1), "Spectral Dynamic Attack",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralSustain", 1), "Spectral Sustain",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("spectralBoostFloor", 1), "Spectral Boost Floor",
+        juce::NormalisableRange<float>(-90.0f, -24.0f, 0.0f), -90.0f,
+        juce::AudioParameterFloatAttributes().withLabel("dB")));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -1224,6 +1257,11 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.exciteOrder = bind("exciteOrder");
     raw.exciteTone = bind("exciteTone");
     raw.exciteDynamics = bind("exciteDynamics");
+    raw.exciteBandFrequency = bind("exciteBandFrequency");
+    raw.exciteBandwidth = bind("exciteBandwidth");
+    raw.exciteSecond = bind("exciteSecond");
+    raw.exciteThird = bind("exciteThird");
+    raw.exciteFourth = bind("exciteFourth");
     raw.bassAmount = bind("bassAmount");
     raw.bassFrequency = bind("bassFrequency");
     raw.bassMode = bind("bassMode");
@@ -1285,6 +1323,10 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.spectralLift = bind("spectralLift");
     raw.spectralCut = bind("spectralCut");
     raw.spectralAttack = bind("spectralAttack");
+    raw.spectralSensitivity = bind("spectralSensitivity");
+    raw.spectralDynamicAttack = bind("spectralDynamicAttack");
+    raw.spectralSustain = bind("spectralSustain");
+    raw.spectralBoostFloor = bind("spectralBoostFloor");
     raw.transientAttack = bind("transientAttack");
     raw.transientSustain = bind("transientSustain");
     raw.transientMode = bind("transientMode");
@@ -1295,6 +1337,9 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.transientDetectorFrequency = bind("transientDetectorFrequency");
     raw.transientDecayTime = bind("transientDecayTime");
     raw.transientBodyWeight = bind("transientBodyWeight");
+    raw.transientHighAttack = bind("transientHighAttack");
+    raw.transientHighSustain = bind("transientHighSustain");
+    raw.transientAudition = bind("transientAudition");
     raw.stereoWidth = bind("stereoWidth");
     raw.stereoFrequency = bind("stereoFrequency");
     raw.stereoMode = bind("stereoMode");
@@ -1619,6 +1664,13 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(exciteOrder, juce::jlimit(0.0f, 1.0f, load(raw.exciteOrder) * 0.01f));
     resetSmoother(exciteTone, juce::jlimit(-1.0f, 1.0f, load(raw.exciteTone) * 0.01f));
     resetSmoother(exciteDynamics, juce::jlimit(-1.0f, 1.0f, load(raw.exciteDynamics) * 0.01f));
+    lastExciteBandFrequency = load(raw.exciteBandFrequency);
+    lastExciteBandwidth = load(raw.exciteBandwidth);
+    resetSmoother(exciteBandG, radiancefx::Exciter::bandTuning(lastExciteBandFrequency, currentSampleRate));
+    resetSmoother(exciteBandK, radiancefx::Exciter::bandDamping(lastExciteBandwidth));
+    resetSmoother(exciteSecond, load(raw.exciteSecond) * 0.01f);
+    resetSmoother(exciteThird, load(raw.exciteThird) * 0.01f);
+    resetSmoother(exciteFourth, load(raw.exciteFourth) * 0.01f);
     const int exciteMode = radiancefx::Exciter::modeFromChoice(
         static_cast<int>(std::lround(load(raw.exciteMode))));
     for (std::size_t i = 0; i < exciteModeWeights.size(); ++i)
@@ -1724,6 +1776,11 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(spectralLift, juce::jlimit(0.0f, 1.0f, load(raw.spectralLift) * 0.01f));
     resetSmoother(spectralCut, juce::jlimit(0.0f, 1.0f, load(raw.spectralCut) * 0.01f));
     resetSmoother(spectralAttack, juce::jlimit(0.0f, 1.0f, load(raw.spectralAttack) * 0.01f));
+    resetSmoother(spectralSensitivity, load(raw.spectralSensitivity) * 0.01f);
+    resetSmoother(spectralDynamicAttack, load(raw.spectralDynamicAttack) * 0.01f);
+    resetSmoother(spectralSustain, load(raw.spectralSustain) * 0.01f);
+    lastSpectralBoostFloor = load(raw.spectralBoostFloor);
+    resetSmoother(spectralBoostFloor, juce::Decibels::decibelsToGain(lastSpectralBoostFloor, -90.0f));
     lastSpectralFocus = load(raw.spectralFocus);
     resetSmoother(spectralFocusPosition, radiancefx::Spectral::focusCoordinate(lastSpectralFocus));
     const int spectralMode = juce::jlimit(0, static_cast<int>(radiancefx::Spectral::count) - 1,
@@ -1744,6 +1801,11 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(transientBodyWeight, juce::jlimit(0.0f, 1.0f, load(raw.transientBodyWeight) * 0.01f));
     lastTransientDetectorFrequency = load(raw.transientDetectorFrequency);
     resetSmoother(transientDetectorCoefficient, radiancefx::Transient::frequencyCoefficient(lastTransientDetectorFrequency, currentSampleRate));
+    resetSmoother(transientHighAttack, transientEnabled ? load(raw.transientHighAttack) * 0.01f : 0.0f);
+    resetSmoother(transientHighSustain, transientEnabled ? load(raw.transientHighSustain) * 0.01f : 0.0f);
+    const int auditionChoice = static_cast<int>(std::lround(load(raw.transientAudition)));
+    resetSmoother(transientAuditionAttack, transientEnabled && auditionChoice == 1 ? 1.0f : 0.0f);
+    resetSmoother(transientAuditionSustain, transientEnabled && auditionChoice == 2 ? 1.0f : 0.0f);
     const int transientMode = juce::jlimit(0, static_cast<int>(radiancefx::Transient::count) - 1,
         static_cast<int>(std::lround(load(raw.transientMode))));
     for (std::size_t i = 0; i < transientModeWeights.size(); ++i)
@@ -2275,6 +2337,21 @@ void RadianceAudioProcessor::processBlock(
         radiancefx::sequencer::exciteToneTargetChoice, raw.exciteTone) * 0.01f));
     exciteDynamics.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(
         radiancefx::sequencer::exciteDynamicsTargetChoice, raw.exciteDynamics) * 0.01f));
+    exciteSecond.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::exciteSecondTargetChoice, raw.exciteSecond) * 0.01f));
+    exciteThird.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::exciteThirdTargetChoice, raw.exciteThird) * 0.01f));
+    exciteFourth.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::exciteFourthTargetChoice, raw.exciteFourth) * 0.01f));
+    const float exciteBandHz = sequenced(radiancefx::sequencer::exciteBandFrequencyTargetChoice, raw.exciteBandFrequency);
+    if (exciteBandHz != lastExciteBandFrequency)
+    {
+        lastExciteBandFrequency = exciteBandHz;
+        exciteBandG.setTargetValue(radiancefx::Exciter::bandTuning(exciteBandHz, currentSampleRate));
+    }
+    const float exciteOctaves = sequenced(radiancefx::sequencer::exciteBandwidthTargetChoice, raw.exciteBandwidth);
+    if (exciteOctaves != lastExciteBandwidth)
+    {
+        lastExciteBandwidth = exciteOctaves;
+        exciteBandK.setTargetValue(radiancefx::Exciter::bandDamping(exciteOctaves));
+    }
     const float focus = sequenced(radiancefx::sequencer::exciteFocusTargetChoice, raw.exciteFocus);
     if (focus != lastExciteFocus)
     {
@@ -2455,6 +2532,15 @@ void RadianceAudioProcessor::processBlock(
         radiancefx::sequencer::spectralCutTargetChoice, raw.spectralCut) * 0.01f));
     spectralAttack.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
         radiancefx::sequencer::spectralAttackTargetChoice, raw.spectralAttack) * 0.01f));
+    spectralSensitivity.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::spectralSensitivityTargetChoice, raw.spectralSensitivity) * 0.01f));
+    spectralDynamicAttack.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(radiancefx::sequencer::spectralDynamicAttackTargetChoice, raw.spectralDynamicAttack) * 0.01f));
+    spectralSustain.setTargetValue(juce::jlimit(-1.0f, 1.0f, sequenced(radiancefx::sequencer::spectralSustainTargetChoice, raw.spectralSustain) * 0.01f));
+    const float floorDb = sequenced(radiancefx::sequencer::spectralBoostFloorTargetChoice, raw.spectralBoostFloor);
+    if (floorDb != lastSpectralBoostFloor)
+    {
+        lastSpectralBoostFloor = floorDb;
+        spectralBoostFloor.setTargetValue(juce::Decibels::decibelsToGain(floorDb, -90.0f));
+    }
     const float spectralFocusHz = sequenced(radiancefx::sequencer::spectralFocusTargetChoice, raw.spectralFocus);
     if (spectralFocusHz != lastSpectralFocus)
     {
@@ -2490,6 +2576,13 @@ void RadianceAudioProcessor::processBlock(
         lastTransientDetectorFrequency = detectorHz;
         transientDetectorCoefficient.setTargetValue(radiancefx::Transient::frequencyCoefficient(detectorHz, currentSampleRate));
     }
+    transientHighAttack.setTargetValue(transientEnabled
+        ? juce::jlimit(-1.0f, 1.0f, sequenced(radiancefx::sequencer::transientHighAttackTargetChoice, raw.transientHighAttack) * 0.01f) : 0.0f);
+    transientHighSustain.setTargetValue(transientEnabled
+        ? juce::jlimit(-1.0f, 1.0f, sequenced(radiancefx::sequencer::transientHighSustainTargetChoice, raw.transientHighSustain) * 0.01f) : 0.0f);
+    const int auditionChoice = static_cast<int>(std::lround(load(raw.transientAudition)));
+    transientAuditionAttack.setTargetValue(transientEnabled && auditionChoice == 1 ? 1.0f : 0.0f);
+    transientAuditionSustain.setTargetValue(transientEnabled && auditionChoice == 2 ? 1.0f : 0.0f);
     const int transientMode = juce::jlimit(0, static_cast<int>(radiancefx::Transient::count) - 1,
         static_cast<int>(std::lround(load(raw.transientMode))));
     for (std::size_t i = 0; i < transientModeWeights.size(); ++i)
@@ -2736,7 +2829,9 @@ void RadianceAudioProcessor::processBlock(
     { return level.isSmoothing() || level.getCurrentValue() > 0.000001f; };
     const bool exciteActive = active(exciteLevel);
     bool captureExcite = exciteDisplayCapture.beginBlock(
-        exciteDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(0), currentSampleRate, activeChannels > 1);
+        exciteDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(0), currentSampleRate, activeChannels > 1,
+        selectedExciteMode == radiancefx::Exciter::selective
+            ? radiancefx::excitedisplay::bassWindowLength(currentSampleRate) : radiancefx::excitedisplay::size);
     const auto bassManagementActive = [this, &active]() noexcept
     {
         return active(bassComp) || bassShelf.isSmoothing() || std::abs(bassShelf.getCurrentValue()) > 0.000001f
@@ -2766,7 +2861,14 @@ void RadianceAudioProcessor::processBlock(
     {
         return transientAttack.isSmoothing() || transientSustain.isSmoothing()
             || std::abs(transientAttack.getCurrentValue()) > 0.000001f
-            || std::abs(transientSustain.getCurrentValue()) > 0.000001f;
+            || std::abs(transientSustain.getCurrentValue()) > 0.000001f
+            || transientAuditionAttack.isSmoothing() || transientAuditionSustain.isSmoothing()
+            || transientAuditionAttack.getCurrentValue() > 0.000001f || transientAuditionSustain.getCurrentValue() > 0.000001f
+            || ((transientModeWeights[radiancefx::Transient::multiband].isSmoothing()
+                    || transientModeWeights[radiancefx::Transient::multiband].getCurrentValue() > 0.000001f)
+                && (transientHighAttack.isSmoothing() || transientHighSustain.isSmoothing()
+                    || std::abs(transientHighAttack.getCurrentValue()) > 0.000001f
+                    || std::abs(transientHighSustain.getCurrentValue()) > 0.000001f));
     };
     const bool transientActive = transientNonNeutral();
     bool captureTransient = transientDisplayCapture.beginBlock(
@@ -2849,6 +2951,11 @@ void RadianceAudioProcessor::processBlock(
         exciteOrder.skip(sampleCount);
         exciteTone.skip(sampleCount);
         exciteDynamics.skip(sampleCount);
+        exciteBandG.skip(sampleCount);
+        exciteBandK.skip(sampleCount);
+        exciteSecond.skip(sampleCount);
+        exciteThird.skip(sampleCount);
+        exciteFourth.skip(sampleCount);
         for (auto& weight : exciteModeWeights) weight.skip(sampleCount);
     }
     if (!bassActive)
@@ -2922,11 +3029,21 @@ void RadianceAudioProcessor::processBlock(
         spectralLift.skip(sampleCount);
         spectralCut.skip(sampleCount);
         spectralAttack.skip(sampleCount);
+        spectralSensitivity.skip(sampleCount);
+        spectralDynamicAttack.skip(sampleCount);
+        spectralSustain.skip(sampleCount);
+        spectralBoostFloor.skip(sampleCount);
         spectralFocusPosition.skip(sampleCount);
         for (auto& weight : spectralModeWeights) weight.skip(sampleCount);
     }
     if (!transientActive)
     {
+        transientAttack.skip(sampleCount);
+        transientSustain.skip(sampleCount);
+        transientHighAttack.skip(sampleCount);
+        transientHighSustain.skip(sampleCount);
+        transientAuditionAttack.skip(sampleCount);
+        transientAuditionSustain.skip(sampleCount);
         transientSensitivity.skip(sampleCount);
         transientAttackTime.skip(sampleCount);
         transientSustainTime.skip(sampleCount);
@@ -3122,7 +3239,9 @@ void RadianceAudioProcessor::processBlock(
             const radiancefx::Exciter::Settings settings {
                 excitePole.getNextValue(), exciteDcPole, exciteTonePole,
                 exciteDrive.getNextValue(), exciteOrder.getNextValue(),
-                exciteTone.getNextValue(), exciteDynamics.getNextValue()
+                exciteTone.getNextValue(), exciteDynamics.getNextValue(),
+                exciteBandG.getNextValue(), exciteBandK.getNextValue(),
+                exciteSecond.getNextValue(), exciteThird.getNextValue(), exciteFourth.getNextValue()
             };
             radiancefx::Exciter::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
@@ -3275,7 +3394,9 @@ void RadianceAudioProcessor::processBlock(
             const float response = spectralResponseCoefficient.getNextValue();
             const radiancefx::Spectral::Settings controls {
                 spectralTilt.getNextValue(), spectralFocusPosition.getNextValue(), spectralWidth.getNextValue(), spectralRange.getNextValue(),
-                spectralLift.getNextValue(), spectralCut.getNextValue(), spectralAttack.getNextValue()
+                spectralLift.getNextValue(), spectralCut.getNextValue(), spectralAttack.getNextValue(),
+                spectralSensitivity.getNextValue(), spectralDynamicAttack.getNextValue(),
+                spectralSustain.getNextValue(), spectralBoostFloor.getNextValue()
             };
             radiancefx::Spectral::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
@@ -3292,12 +3413,17 @@ void RadianceAudioProcessor::processBlock(
             const float sustain = transientSustain.getNextValue();
             const radiancefx::Transient::Settings controls {
                 transientSensitivity.getNextValue(), transientAttackTime.getNextValue(), transientSustainTime.getNextValue(), transientSoftness.getNextValue(),
-                transientDetectorCoefficient.getNextValue(), transientDecayTime.getNextValue(), transientBodyWeight.getNextValue()
+                transientDetectorCoefficient.getNextValue(), transientDecayTime.getNextValue(), transientBodyWeight.getNextValue(),
+                transientHighAttack.getNextValue(), transientHighSustain.getNextValue(),
+                transientAuditionAttack.getNextValue(), transientAuditionSustain.getNextValue()
             };
             radiancefx::Transient::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
                 weights[i] = transientModeWeights[i].getNextValue();
-            if (std::abs(attack) > 0.000001f || std::abs(sustain) > 0.000001f)
+            if (std::abs(attack) > 0.000001f || std::abs(sustain) > 0.000001f
+                || controls.auditionAttack > 0.0f || controls.auditionSustain > 0.0f
+                || (weights[radiancefx::Transient::multiband] > 0.0f
+                    && (std::abs(controls.highAttack) > 0.000001f || std::abs(controls.highSustain) > 0.000001f)))
                 transient.process(wetL, wetR, right != nullptr, attack, sustain, controls, weights);
         }
         if (captureTransient)

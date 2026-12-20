@@ -10,12 +10,14 @@ namespace radiancefx
 class Exciter
 {
 public:
-    enum Mode { even = 0, odd, balanced, adaptive, silk, count };
+    enum Mode { even = 0, odd, balanced, adaptive, silk, selective, count };
     using Weights = std::array<float, count>;
     struct Settings
     {
         float pole = 0.0f, dc = 0.0f, tonePole = 0.0f;
         float drive = 0.5f, order = 0.0f, tone = 0.0f, dynamics = 0.0f;
+        float bandG = 0.0f, bandK = 1.0f;
+        float second = 0.5f, third = 0.0f, fourth = 0.0f;
     };
     static int modeFromChoice(int choice) noexcept
     {
@@ -25,6 +27,7 @@ public:
             case 2: return odd;
             case 3: return adaptive;
             case 4: return silk;
+            case 5: return selective;
             default: return balanced;
         }
     }
@@ -42,6 +45,18 @@ public:
     static float colourPole(double sampleRate) noexcept
     {
         return static_cast<float>(std::exp(-6.283185307179586 * 6000.0 / std::max(1.0, sampleRate)));
+    }
+
+    // Cache these at control rate; interpolate the stable TPT coefficients.
+    static float bandTuning(float hz, double sampleRate) noexcept
+    {
+        const double sr = std::max(1.0, sampleRate);
+        return static_cast<float>(std::tan(3.141592653589793
+            * std::min(static_cast<double>(std::clamp(hz, 80.0f, 4000.0f)), 0.22 * sr) / sr));
+    }
+    static float bandDamping(float octaves) noexcept
+    {
+        return 2.0f * std::sinh(0.34657359027997265f * std::clamp(octaves, 0.5f, 3.0f));
     }
 
     float generated(float input, int channel, const Settings& c, const Weights& w) noexcept
@@ -120,6 +135,10 @@ public:
             ? 1.0f + c.dynamics * (2.6f * attack - 0.80f * body)
             : 1.0f - c.dynamics * (2.6f * body - 0.80f * attack);
         result *= driveGain * dynamicGain;
+        if (w[selective] > 0.0f)
+            result += w[selective] * driveGain * selectiveSignal(input, s.selectiveBand, c);
+        else if (s.selectiveBand.active)
+            s.selectiveBand = {};
         // Bipolar tone affects the added content only. Negative settings
         // soften the top end; positive settings emphasise its upper band.
         s.toneLow = c.tonePole * s.toneLow + (1.0f - c.tonePole) * result;
@@ -139,11 +158,66 @@ public:
         return generated(input, channel, Settings { pole, dcCoefficient, 0.0f }, w);
     }
 private:
+    struct Bandpass
+    {
+        float i1 = 0.0f, i2 = 0.0f;
+        float process(float input, float g, float k) noexcept
+        {
+            const float v1 = (i1 + g * (input - i2)) / (1.0f + g * (g + k));
+            const float v2 = i2 + g * v1;
+            i1 = 2.0f * v1 - i1;
+            i2 = 2.0f * v2 - i2;
+            return k * v1;
+        }
+    };
+    struct SelectiveState
+    {
+        Bandpass first, second;
+        float peak = 0.0f, dc2 = 0.0f, dc4 = 0.0f, fast = 0.0f, slow = 0.0f;
+        bool active = false;
+    };
+
+    static float selectiveSignal(float input, SelectiveState& s, const Settings& c) noexcept
+    {
+        s.active = true;
+        // Cascaded unity-centre-gain bandpasses select the source frequencies,
+        // not the resulting harmonics. The original input is never filtered.
+        const float x = std::clamp(s.second.process(s.first.process(input, c.bandG, c.bandK),
+                                                    c.bandG, c.bandK), -2.0f, 2.0f);
+        const float mag = std::abs(x), step = 1.0f - c.dc;
+        s.peak = std::max(mag, s.peak * (1.0f - 0.02f * step));
+        const float n = x / std::max(0.00001f, s.peak), n2 = n * n;
+        // Chebyshev orders 2, 3 and 4. Omit even-order constant terms:
+        // they are DC, and independent DC estimates remove the remaining
+        // mean without introducing a level-dependent constant on silence.
+        const float h2 = 2.0f * n2 * s.peak;
+        const float h3 = n * (4.0f * n2 - 3.0f) * s.peak;
+        const float h4 = 8.0f * n2 * (n2 - 1.0f) * s.peak;
+        s.dc2 += step * (h2 - s.dc2);
+        s.dc4 += step * (h4 - s.dc4);
+        s.fast += step * (mag - s.fast);
+        s.slow += 0.055f * step * (mag - s.slow);
+        const float contrast = c.dynamics != 0.0f
+            ? std::clamp((s.fast - s.slow) / std::max(0.00001f, s.fast + s.slow), -1.0f, 1.0f) : 0.0f;
+        const float attack = std::max(0.0f, contrast), body = std::max(0.0f, -contrast);
+        const float dyn = c.dynamics >= 0.0f
+            ? 1.0f + c.dynamics * (2.6f * attack - 0.80f * body)
+            : 1.0f - c.dynamics * (2.6f * body - 0.80f * attack);
+        // Taper orders whose nominal centres approach Nyquist. This is
+        // precautionary, not oversampling or complete alias rejection;
+        // broad/multi-tone bands can still create out-of-band products.
+        const auto guard = [g = c.bandG](float start, float end)
+        { return std::clamp((end - g) / (end - start), 0.0f, 1.0f); };
+        return 0.85f * dyn * (c.second * guard(0.7265425f, 0.9390625f) * (h2 - s.dc2)
+                           + c.third * guard(0.4452287f, 0.5497547f) * h3
+                           + c.fourth * guard(0.3249197f, 0.3959280f) * (h4 - s.dc4));
+    }
     struct State
     {
         float low1 = 0.0f, low2 = 0.0f, evenDc = 0.0f, peak = 0.0f;
         float fast = 0.0f, slow = 0.0f, silkDc = 0.0f, toneLow = 0.0f;
         bool silkActive = false;
+        SelectiveState selectiveBand;
     };
     std::array<State, 2> states {};
 };

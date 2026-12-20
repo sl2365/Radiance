@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Radiance VERSION 1.48.1 LANGUAGES C CXX)
+project(Radiance VERSION 1.51.1 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
