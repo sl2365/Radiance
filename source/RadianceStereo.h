@@ -11,12 +11,13 @@ namespace radiancefx
 class Stereo
 {
 public:
-    enum Mode { fullBand, highBand, lowBand, spatial, focus, dynamic, count };
+    enum Mode { fullBand, highBand, lowBand, spatial, focus, dynamic, haas, decorrelate, dualBand, count };
     using Weights = std::array<float, count>;
     struct Settings
     {
         float lowCutCoefficient = 0.0f, guard = 0.0f, responseCoefficient = 0.0f;
         float focusQ = 0.71f, diffusion = 0.5f, spread = 0.5f, target = 0.5f;
+        float delayMs = 8.0f, lowWidth = 0.0f;
     };
     static float lowCutTuning(float frequency, double sampleRate) noexcept
     {
@@ -36,12 +37,18 @@ public:
         defaultResponse = responseTuning(65.0f, sr);
         diffuseA.prepare(sr, 0.0027);
         diffuseB.prepare(sr, 0.0053);
+        combA.prepare(sr, 0.0017);
+        combB.prepare(sr, 0.0039);
+        haasDelay.prepare(sr);
         reset();
     }
 
     void reset() noexcept
     {
         sideLow = midLow = deltaLow = focusIC1 = focusIC2 = midEnvelope = sideEnvelope = 0.0f;
+        newMidLow = dualDeltaLow = 0.0f;
+        if (haasRunning) { haasDelay.clear(); haasRunning = false; }
+        if (combRunning) { combA.clear(); combB.clear(); combRunning = false; }
         if (spatialRunning)
         {
             diffuseA.clear();
@@ -61,16 +68,18 @@ public:
     void process(float& left, float& right, float width, float coefficient,
                  const Settings& controls, const Weights& weights) noexcept
     {
-        if (width == 0.0f)
+        if (width == 0.0f && (weights[dualBand] == 0.0f || controls.lowWidth == 0.0f))
             return;
 
         const float side = 0.5f * (left - right);
         const float amount = width > 0.0f ? 3.0f * width : width;
         const bool spatialPositive = weights[spatial] > 0.0f && width > 0.0f;
+        const bool haasPositive = weights[haas] > 0.0f && width > 0.0f;
+        const bool combPositive = weights[decorrelate] > 0.0f && width > 0.0f;
         float low = 0.0f, high = 0.0f;
         // A single complementary crossover is shared by the band modes.
         // Full Band needs no filter or delay.
-        if (weights[highBand] > 0.0f || weights[lowBand] > 0.0f || spatialPositive)
+        if (weights[highBand] > 0.0f || weights[lowBand] > 0.0f || spatialPositive || haasPositive || combPositive || weights[dualBand] > 0.0f)
         {
             low = lowpass(side, sideLow, coefficient);
             high = side - low;
@@ -103,7 +112,7 @@ public:
         // Adaptive narrowing follows existing stereo activity; widening
         // backs off on already-wide material without synthesizing stereo.
         float sideRatio = 0.0f;
-        if (weights[dynamic] > 0.0f || (controls.guard > 0.0f && width > 0.0f))
+        if (weights[dynamic] > 0.0f || (controls.guard > 0.0f && (width > 0.0f || (weights[dualBand] > 0.0f && controls.lowWidth > 0.0f))))
         {
             const float response = controls.responseCoefficient > 0.0f ? controls.responseCoefficient : defaultResponse;
             const float mid = 0.5f * (left + right);
@@ -145,6 +154,39 @@ public:
             }
         }
 
+        // Complementary artificial stereo: generate only side information.
+        // The original mid remains sample-aligned and cancels none of itself.
+        if (haasPositive || combPositive)
+        {
+            const float mid = 0.5f * (left + right);
+            const float midHigh = mid - lowpass(mid, newMidLow, coefficient);
+            if (haasPositive)
+            {
+                const float delayed = haasDelay.process(midHigh, controls.delayMs);
+                delta += weights[haas] * width * (high + controls.spread * (midHigh - delayed));
+                haasRunning = true;
+            }
+            if (combPositive)
+            {
+                const float feedback = 0.78f * controls.diffusion;
+                const float a = combA.process(midHigh, feedback);
+                const float b = combB.process(midHigh, -feedback);
+                delta += weights[decorrelate] * width * (high + controls.spread * (a - b));
+                combRunning = true;
+            }
+        }
+        else newMidLow = 0.0f;
+        if (!haasPositive)
+        {
+            if (haasRunning) { haasDelay.clear(); haasRunning = false; }
+            if (width < 0.0f) delta += weights[haas] * width * side;
+        }
+        if (!combPositive)
+        {
+            if (combRunning) { combA.clear(); combB.clear(); combRunning = false; }
+            if (width < 0.0f) delta += weights[decorrelate] * width * side;
+        }
+
         // Guard restrains the added widening only; it never changes the
         // original side or interferes with a negative width setting.
         if (width > 0.0f && controls.guard > 0.0f)
@@ -154,7 +196,7 @@ public:
         }
         // Bass protection affects only the width modification. Zero is
         // precisely the original processing, including spatial mode.
-        if (controls.lowCutCoefficient > 0.0f)
+        if (controls.lowCutCoefficient > 0.0f && width != 0.0f)
         {
             // Keep the filter memory independent of width so fading to
             // neutral cannot leave a low-frequency modification behind.
@@ -162,6 +204,22 @@ public:
             delta = width * (normalized - lowpass(normalized, deltaLow, controls.lowCutCoefficient));
         }
         else deltaLow = 0.0f;
+
+        // Separate low/high width, with independently signed controls.
+        // Protect positive changes, never intentional narrowing.
+        if (weights[dualBand] > 0.0f)
+        {
+            const float lowAmount = controls.lowWidth > 0.0f ? 3.0f * controls.lowWidth : controls.lowWidth;
+            const float risk = std::clamp((sideRatio - 0.20f) / 0.45f, 0.0f, 1.0f);
+            const float guardGain = 1.0f - controls.guard * risk;
+            float dualDelta = weights[dualBand] * (lowAmount * low * (lowAmount > 0.0f ? guardGain : 1.0f)
+                + amount * high * (amount > 0.0f ? guardGain : 1.0f));
+            if (controls.lowCutCoefficient > 0.0f)
+                dualDelta -= lowpass(dualDelta, dualDeltaLow, controls.lowCutCoefficient);
+            else dualDeltaLow = 0.0f;
+            delta += dualDelta;
+        }
+        else dualDeltaLow = 0.0f;
 
         left += delta;
         right -= delta;
@@ -211,6 +269,37 @@ private:
             return output;
         }
     };
+
+    struct VariableDelay
+    {
+        static constexpr std::size_t capacity = 8192;
+        std::array<float, capacity> buffer {};
+        std::size_t index = 0, length = 2;
+        float samplesPerMs = 48.0f;
+        void prepare(double sr) noexcept
+        {
+            samplesPerMs = static_cast<float>(sr * 0.001);
+            length = static_cast<std::size_t>(std::clamp(std::ceil(sr * 0.020) + 2.0, 3.0, static_cast<double>(capacity)));
+            clear();
+        }
+        void clear() noexcept { std::fill_n(buffer.begin(), length, 0.0f); index = 0; }
+        float process(float x, float ms) noexcept
+        {
+            const float delay = std::clamp(ms * samplesPerMs, 1.0f, static_cast<float>(length - 2));
+            const auto whole = static_cast<std::size_t>(delay);
+            const float frac = delay - static_cast<float>(whole);
+            const auto a = index >= whole ? index - whole : index + length - whole;
+            const auto b = a > 0 ? a - 1 : length - 1;
+            const float y = buffer[a] + frac * (buffer[b] - buffer[a]);
+            buffer[index] = x;
+            if (++index == length) index = 0;
+            return y;
+        }
+    };
+    float newMidLow = 0.0f, dualDeltaLow = 0.0f;
+    VariableDelay haasDelay;
+    Diffuser combA, combB;
+    bool haasRunning = false, combRunning = false;
 
     float sideLow = 0.0f, midLow = 0.0f, deltaLow = 0.0f;
     float focusIC1 = 0.0f, focusIC2 = 0.0f, midEnvelope = 0.0f, sideEnvelope = 0.0f;

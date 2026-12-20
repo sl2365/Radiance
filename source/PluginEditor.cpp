@@ -3988,14 +3988,21 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     exciteToneDial = addDial("exciteTone", "TONE", "Softens or brightens only the generated content.");
     exciteDynamicsDial = addDial("exciteDynamics", "DYN", "Negative favours body and decays; positive accentuates attacks.");
     bassAmountDial = addDial("bassAmount", "AMOUNT", "Controls the amount of added bass enhancement.");
-    bassFrequencyDial = addDial("bassFrequency", "FREQ", "Sets the bass processing frequency.");
+    bassFrequencyDial = addDial("bassFrequency", "FREQ", "Sets the bass filter frequency when CROSS follows it, or the sine pitch in Synthesis.");
     bassShapeDial = addDial("bassShape", "SHAPE", "Broadens or focuses the bass filter around its frequency.");
     bassLowCutDial = addDial("bassLowCut", "LO CUT", "Removes very low frequencies from the added bass only; 0 is Off.");
-    bassDynamicsDial = addDial("bassDynamics", "DYN", "Negative favours bass body and decays; positive favours attacks.");
+    bassDynamicsDial = addDial("bassDynamics", "DYN", "Negative softens attacks or favours body; positive emphasises attacks.");
     bassResponseDial = addDial("bassResponse", "RESP", "Sets the slow dynamic detector response time.");
     bassHarmonicDial = addDial("bassHarmonic", "HARM", "Negative favours even harmonics, positive favours odd harmonics.");
     bassSubBlendDial = addDial("bassSubBlend", "SUB", "Blends the original low-band component and generated octave-down bass.");
     bassBodyDial = addDial("bassBody", "BODY", "Adds deeper bass weight to the focused resonant or tight sound.");
+    bassDriveDial = addDial("bassDrive", "DRIVE", "Sets saturation, folding or generated octave/sine strength.");
+    bassSoftenDial = addDial("bassSoften", "SOFT", "Softens the added correction; in Synthesis also smooths the envelope.");
+    bassMixDial = addDial("bassMix", "MIX", "Blends bass enhancement and management with the dry input.");
+    bassCrossDial = addDial("bassCross", "CROSS", "Sets the low-band crossover; Follow uses the Frequency knob.");
+    bassCompDial = addDial("bassComp", "COMP", "Applies stereo-linked compression to the isolated low band.");
+    bassShelfDial = addDial("bassShelf", "SHELF", "Boosts or cuts low-band weight in decibels.");
+    bassClarityDial = addDial("bassClarity", "CLARITY", "Reduces low-mid energy above the crossover.");
     airAmountDial = addDial("airAmount", "AMOUNT", "Controls high-frequency enhancement strength.");
     airFrequencyDial = addDial("airFrequency", "FREQ", "Sets the frequency region for high-frequency lift and harmonic air.");
     airShapeDial = addDial("airShape", "SHAPE", "Broadens or focuses the air filter transition.");
@@ -4053,6 +4060,29 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         dial->slider.updateText();
     }
+    for (auto* dial : { bassAmountDial, bassFrequencyDial, bassShapeDial, bassLowCutDial,
+                        bassDynamicsDial, bassResponseDial, bassHarmonicDial, bassSubBlendDial,
+                        bassBodyDial, bassDriveDial, bassSoftenDial, bassMixDial,
+                        bassCrossDial, bassCompDial, bassShelfDial, bassClarityDial })
+    {
+        dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 14);
+        dial->label.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    }
+    for (auto* dial : { bassDriveDial, bassSoftenDial, bassMixDial, bassCompDial, bassClarityDial })
+    {
+        dial->slider.textFromValueFunction = [](double value) { return juce::String(value, 1) + "%"; };
+        dial->slider.valueFromTextFunction = [](const juce::String& value) { return value.getDoubleValue(); };
+        dial->slider.updateText();
+    }
+    bassCrossDial->slider.textFromValueFunction = [](double value)
+    { return value <= 0.0 ? juce::String("FOLLOW") : juce::String(juce::roundToInt(value)) + " Hz"; };
+    bassCrossDial->slider.valueFromTextFunction = [](const juce::String& value)
+    { return value.equalsIgnoreCase("FOLLOW") ? 0.0 : value.getDoubleValue(); };
+    bassCrossDial->slider.updateText();
+    bassShelfDial->slider.setBipolarCentreDetent(0.0, 0.5);
+    bassShelfDial->slider.textFromValueFunction = [](double value) { return juce::String(value,1) + " dB"; };
+    bassShelfDial->slider.valueFromTextFunction = [](const juce::String& value) { return value.getDoubleValue(); };
+    bassShelfDial->slider.updateText();
     transientAttackDial = addDial("transientAttack", "ATTACK", "Increases or reduces the attack of detected transients.");
     transientSustainDial = addDial("transientSustain", "SUSTAIN", "Increases or reduces the body and decay of sounds.");
     transientSensitivityDial = addDial("transientSensitivity", "SENS", "Adjusts relative onset sensitivity without a fixed level threshold.");
@@ -4086,16 +4116,18 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         dial->slider.updateText();
     }
-    stereoWidthDial = addDial("stereoWidth", "WIDTH", "Narrows or widens the stereo image.");
-    stereoFrequencyDial = addDial("stereoFrequency", "FREQ", "Sets the crossover, Focus centre frequency or Spatial low-frequency protection.");
+    stereoWidthDial = addDial("stereoWidth", "WIDTH", "Narrows or widens the stereo image; in Dual Band, controls the high band.");
+    stereoFrequencyDial = addDial("stereoFrequency", "FREQ", "Sets the crossover, Focus centre frequency or low-frequency protection for artificial stereo.");
     stereoLowCutDial = addDial("stereoLowCut", "LO CUT", "Protects the low frequencies from the width modification; OFF leaves the original processing.");
     stereoGuardDial = addDial("stereoGuard", "GUARD", "Restrains additional widening when the input is already wide.");
     stereoResponseDial = addDial("stereoResponse", "RESP", "Sets the response time of Guard and Dynamic width detection.");
     stereoFocusQDial = addDial("stereoFocusQ", "Q", "Adjusts the width of the frequency region shaped by Focus.");
-    stereoDiffusionDial = addDial("stereoDiffusion", "DIFF", "Changes the allpass diffusion of Spatial generated side audio.");
-    stereoSpreadDial = addDial("stereoSpread", "SPREAD", "Adjusts how much Spatial width is generated from the mid signal.");
+    stereoDiffusionDial = addDial("stereoDiffusion", "DIFF", "Changes the allpass diffusion of Spatial or Decorrelation generated side audio.");
+    stereoSpreadDial = addDial("stereoSpread", "SPREAD", "Adjusts how much artificial width is generated from the mid signal.");
     stereoTargetDial = addDial("stereoTarget", "TARGET", "Sets how wide the input can become before Dynamic restrains widening.");
-    for (auto* dial : { stereoWidthDial, stereoFrequencyDial })
+    stereoDelayDial = addDial("stereoDelay", "DELAY", "Sets the short delay used for complementary Haas side generation.");
+    stereoLowWidthDial = addDial("stereoLowWidth", "LO WIDTH", "Independently narrows or widens the low band in Dual Band mode.");
+    for (auto* dial : { stereoWidthDial, stereoFrequencyDial, stereoLowWidthDial })
     {
         const auto name = processor.parameters.getParameter(dial->parameterId)->getName(64);
         dial->label.setName(name);
@@ -4111,13 +4143,13 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         dial->slider.updateText();
     }
-    for (auto* dial : { stereoLowCutDial, stereoGuardDial, stereoResponseDial, stereoFocusQDial, stereoDiffusionDial, stereoSpreadDial, stereoTargetDial })
+    for (auto* dial : { stereoLowCutDial, stereoGuardDial, stereoResponseDial, stereoFocusQDial, stereoDiffusionDial, stereoSpreadDial, stereoTargetDial, stereoDelayDial })
     {
         const auto name = processor.parameters.getParameter(dial->parameterId)->getName(64);
         dial->label.setName(name);
         dial->slider.setName(name);
         const bool lowCut = dial == stereoLowCutDial;
-        const bool milliseconds = dial == stereoResponseDial;
+        const bool milliseconds = dial == stereoResponseDial || dial == stereoDelayDial;
         const bool q = dial == stereoFocusQDial;
         dial->slider.textFromValueFunction = [lowCut, milliseconds, q](double value)
         {
@@ -4465,7 +4497,7 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     exciteSpectrum = std::make_unique<ExciteSpectrumView>(processor);
     content.addAndMakeVisible(*exciteSpectrum);
 
-    dca::addSortedChoices(bassModeBox, { "Bass Punch", "Dynamic Bass", "Harmonics", "Resonant", "Subharmonic", "Tight Bass", "Virtual Bass" });
+    dca::addSortedChoices(bassModeBox, { "Bass Punch", "Dynamic Bass", "Harmonics", "Resonant", "Subharmonic", "Tight Bass", "Virtual Bass", "Saturation", "Octave Up", "Synthesis", "Wavefold", "Resonant Cut", "Bass Dynamics" });
     configureCombo(bassModeBox, bassModeLabel, "MODE",
         "Selects the bass enhancement algorithm.");
     bassModeLabel.setText("MODE", juce::dontSendNotification);
@@ -4533,7 +4565,7 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     drumsEnvelope = std::make_unique<TransientEnvelopeView>(processor, true);
     content.addAndMakeVisible(*drumsEnvelope);
 
-    dca::addSortedChoices(stereoModeBox, { "Full Band", "High Band", "Low Band", "Spatial", "Focus", "Dynamic" });
+    dca::addSortedChoices(stereoModeBox, { "Full Band", "High Band", "Low Band", "Spatial", "Focus", "Dynamic", "Haas", "Decorrelation", "Dual Band" });
     configureCombo(stereoModeBox, stereoModeLabel, "MODE",
         "Chooses full-band, frequency-selective, spatial or signal-adaptive width shaping.");
     stereoModeLabel.setText("MODE", juce::dontSendNotification);
@@ -4596,6 +4628,45 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         [this](float v){maximizeTruePeakButton.setToggleState(v>=0.5f,juce::dontSendNotification);});
     maximizeTruePeakButton.onClick=[this]{maximizeTruePeakAttachment->setValueAsCompleteGesture(maximizeTruePeakButton.getToggleState()?1.0f:0.0f);};
     maximizeTruePeakAttachment->sendInitialUpdate();
+    const std::array<juce::String,4> manageIds { "bassMono","bassMid","bassSolo","bassRumble" };
+    const std::array<juce::String,4> manageTexts { "MONO","MID","SOLO","RUMBLE" };
+    const std::array<juce::String,4> manageNames { "Mono Bass","Mid Only","Solo Bass","Rumble Filter" };
+    const std::array<juce::String,4> manageTips {
+        "Centres the low-frequency side signal without changing its mid component.",
+        "Applies enhancement, compression and tone corrections to the mid channel only.",
+        "Auditions the processed low band; switch off before final playback.",
+        "Removes extreme low-frequency content using a 30 Hz high-pass." };
+    for (std::size_t i=0;i<bassManagementButtons.size();++i)
+    {
+        auto& button=bassManagementButtons[i];
+        styleMaxButton(button,manageTexts[i],manageNames[i],manageTips[i]);
+        button.getProperties().set("midiLearnId",manageIds[i]);
+        bassManagementAttachments[i]=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+            processor.parameters,manageIds[i],button);
+    }
+    bassPageLabel.setFont(juce::Font(juce::FontOptions(10.5f,juce::Font::bold)));
+    bassPageLabel.setColour(juce::Label::textColourId,knobLabelColour);
+    bassPageLabel.setBorderSize(juce::BorderSize<int>(0));
+    bassPageLabel.setJustificationType(juce::Justification::centredLeft);
+    bassPageLabel.setInterceptsMouseClicks(false,false);
+    content.addAndMakeVisible(bassPageLabel);
+    bassPageRail.setInterceptsMouseClicks(false,false);
+    content.addAndMakeVisible(bassPageRail);
+    for(std::size_t i=0;i<bassPageRadios.size();++i)
+    {
+        auto& radio=bassPageRadios[i];
+        dca::compactRadio::configure(radio);
+        radio.setName(i==0?"Process":"Manage");
+        radio.setTooltip(i==0?"Show the selected mode's processing controls.":"Show independent bass management controls.");
+        radio.setClickingTogglesState(false);
+        radio.onClick=[this,i]
+        {
+            bassManagePage=i==1;
+            processor.setInstanceBassManagePage(bassManagePage);
+            updateEngineControlVisibility();
+        };
+        content.addAndMakeVisible(radio);
+    }
     maximizeMeter = std::make_unique<MaximizeMeterView>(processor);
     content.addAndMakeVisible(*maximizeMeter);
     kickSpectrum = std::make_unique<KickSpectrumView>(processor);
@@ -4677,6 +4748,7 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
             processor.parameters, moduleIds[i], power);
     }
     kickEnhancePage = processor.getInstanceKickEnhancePage();
+    bassManagePage = processor.getInstanceBassManagePage();
     selectModule(static_cast<std::size_t>(processor.getInstanceEffectPage()));
 
     const auto trackLockedMix = [this](Dial& dial)
@@ -5459,16 +5531,35 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     const bool drumsVisible = !presetBrowserOpen && selectedModule == 11;
     for (auto* dial : { exciteDial, exciteFocusDial, exciteDriveDial, exciteOrderDial, exciteToneDial, exciteDynamicsDial })
         if (dial != nullptr) { dial->label.setVisible(exciteVisible); dial->slider.setVisible(exciteVisible); }
-    for (auto* dial : { bassAmountDial, bassFrequencyDial, bassShapeDial, bassLowCutDial, bassDynamicsDial, bassResponseDial })
-        if (dial != nullptr) { dial->label.setVisible(bassVisible); dial->slider.setVisible(bassVisible); }
     const int bassMode = juce::jmax(1, bassModeBox.getSelectedId()) - 1;
     const auto showBassDial = [bassVisible](Dial* dial, bool relevant)
     {
         if (dial != nullptr) { dial->label.setVisible(bassVisible && relevant); dial->slider.setVisible(bassVisible && relevant); }
     };
-    showBassDial(bassHarmonicDial, bassMode == radiancefx::Bass::harmonics || bassMode == radiancefx::Bass::virtualBass);
-    showBassDial(bassSubBlendDial, bassMode == radiancefx::Bass::subharmonic);
-    showBassDial(bassBodyDial, bassMode == radiancefx::Bass::resonant || bassMode == radiancefx::Bass::tight);
+    const bool colouredBass = bassMode >= radiancefx::Bass::saturation && bassMode <= radiancefx::Bass::wavefold;
+    const bool processBass = !bassManagePage;
+    for(auto* dial : {bassAmountDial,bassFrequencyDial,bassMixDial,bassCompDial})
+        showBassDial(dial,true);
+    showBassDial(bassShapeDial,bassMode!=radiancefx::Bass::bassDynamics);
+    showBassDial(bassDriveDial,colouredBass);
+    showBassDial(bassLowCutDial,processBass && bassMode!=radiancefx::Bass::bassDynamics);
+    showBassDial(bassDynamicsDial,processBass);
+    showBassDial(bassResponseDial,processBass);
+    showBassDial(bassHarmonicDial, processBass && (bassMode == radiancefx::Bass::harmonics || bassMode == radiancefx::Bass::virtualBass));
+    showBassDial(bassSubBlendDial, processBass && bassMode == radiancefx::Bass::subharmonic);
+    showBassDial(bassBodyDial, processBass && (bassMode == radiancefx::Bass::resonant || bassMode == radiancefx::Bass::tight));
+    showBassDial(bassSoftenDial, processBass && colouredBass);
+    for(auto* dial : {bassCrossDial,bassShelfDial,bassClarityDial})
+        showBassDial(dial,bassManagePage);
+    for(auto& button : bassManagementButtons) button.setVisible(bassVisible && bassManagePage);
+    bassPageRail.setVisible(bassVisible);
+    bassPageLabel.setVisible(bassVisible);
+    bassPageLabel.setText(bassManagePage?"MANAGE":"PROCESS",juce::dontSendNotification);
+    for(std::size_t i=0;i<bassPageRadios.size();++i)
+    {
+        bassPageRadios[i].setToggleState((i==1)==bassManagePage,juce::dontSendNotification);
+        bassPageRadios[i].setVisible(bassVisible);
+    }
     if (bassSpectrum != nullptr)
     {
         bassSpectrum->setVisible(bassVisible);
@@ -5565,10 +5656,13 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     for (auto* dial : { stereoWidthDial, stereoLowCutDial, stereoGuardDial, stereoResponseDial })
         showStereoDial(dial, true);
     showStereoDial(stereoFrequencyDial, stereoMode == radiancefx::Stereo::highBand || stereoMode == radiancefx::Stereo::lowBand
-        || stereoMode == radiancefx::Stereo::focus || stereoMode == radiancefx::Stereo::spatial);
+        || stereoMode == radiancefx::Stereo::focus || stereoMode == radiancefx::Stereo::spatial
+        || stereoMode == radiancefx::Stereo::haas || stereoMode == radiancefx::Stereo::decorrelate || stereoMode == radiancefx::Stereo::dualBand);
     showStereoDial(stereoFocusQDial, stereoMode == radiancefx::Stereo::focus);
-    showStereoDial(stereoSpreadDial, stereoMode == radiancefx::Stereo::spatial);
-    showStereoDial(stereoDiffusionDial, stereoMode == radiancefx::Stereo::spatial);
+    showStereoDial(stereoSpreadDial, stereoMode == radiancefx::Stereo::spatial || stereoMode == radiancefx::Stereo::haas || stereoMode == radiancefx::Stereo::decorrelate);
+    showStereoDial(stereoDiffusionDial, stereoMode == radiancefx::Stereo::spatial || stereoMode == radiancefx::Stereo::decorrelate);
+    showStereoDial(stereoDelayDial, stereoMode == radiancefx::Stereo::haas);
+    showStereoDial(stereoLowWidthDial, stereoMode == radiancefx::Stereo::dualBand);
     showStereoDial(stereoTargetDial, stereoMode == radiancefx::Stereo::dynamic);
     stereoModeBox.setVisible(stereoVisible);
     stereoModeLabel.setVisible(stereoVisible);
@@ -7746,7 +7840,8 @@ void RadianceAudioProcessorEditor::resized()
 
     constexpr int knobWidth = 60;
     constexpr int labelWidth = 80;
-    const auto placeDial = [knobWidth, labelWidth](
+    constexpr int valueWindowWidth = 76;
+    const auto placeDial = [knobWidth, labelWidth, valueWindowWidth](
         Dial* dial, int knobX, int labelY)
     {
         if (dial == nullptr)
@@ -7754,7 +7849,16 @@ void RadianceAudioProcessorEditor::resized()
         const int width = knobX >= 845 ? 70 : labelWidth;
         dial->label.setCaptionBounds({ knobX - (width - knobWidth) / 2,
             labelY, width, 13 });
-        dial->slider.setBounds(knobX, labelY + 13, knobWidth, 57);
+        // The old 60 px parent clipped even a requested 72 px text box.
+        // Widen both the slider container and editable value window about
+        // the original rotary centre. The rotary is height-limited (39 px),
+        // so its radius, centre, and vertical placement remain unchanged.
+        const int centreX = knobX + knobWidth / 2;
+        if (dial->slider.getTextBoxWidth() != valueWindowWidth)
+            dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false,
+                                         valueWindowWidth, 18);
+        dial->slider.setBounds(centreX - valueWindowWidth / 2,
+                               labelY + 13, valueWindowWidth, 57);
     };
 
     const auto placeMode = [](juce::Label& label, SteppedComboBox& box, int x, int labelY, int width)
@@ -7797,7 +7901,8 @@ void RadianceAudioProcessorEditor::resized()
         moduleSelectors[i].setBounds(x, y, 85, 23);
         modulePowerButtons[i].setBounds(x + 5, y + 4, 14, 14);
     }
-    if (exciteSpectrum != nullptr) exciteSpectrum->setBounds(220, 70, 234, 154);
+    const juce::Rectangle<int> standardFxDisplayBounds(220, 70, 234, 154);
+    if (exciteSpectrum != nullptr) exciteSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(exciteDial, 470, 74);
     placeDial(exciteFocusDial, 550, 74);
     placeDial(exciteDriveDial, 630, 74);
@@ -7805,18 +7910,40 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(exciteToneDial, 550, 150);
     placeDial(exciteDynamicsDial, 630, 150);
     placeMode(exciteModeLabel, exciteModeBox, 704, 74, 122);
-    if (bassSpectrum != nullptr) bassSpectrum->setBounds(220, 70, 234, 154);
-    placeDial(bassAmountDial, 470, 74);
-    placeDial(bassFrequencyDial, 550, 74);
-    placeDial(bassShapeDial, 630, 74);
-    placeDial(bassLowCutDial, 470, 150);
-    placeDial(bassDynamicsDial, 550, 150);
-    placeDial(bassResponseDial, 630, 150);
-    placeDial(bassHarmonicDial, 710, 150);
-    placeDial(bassSubBlendDial, 710, 150);
-    placeDial(bassBodyDial, 710, 150);
-    placeMode(bassModeLabel, bassModeBox, 704, 74, 122);
-    if (airSpectrum != nullptr) airSpectrum->setBounds(220, 70, 234, 154);
+    if (bassSpectrum != nullptr) bassSpectrum->setBounds(standardFxDisplayBounds);
+    // Compact six-column BASS grid. The upper row and MIX/COMP remain
+    // accessible on both pages; only the contextual lower controls change.
+    const auto placeBass = [](Dial* dial, int column, int row)
+    {
+        const int centre = 503 + column * 59;
+        const int y = row == 0 ? 76 : 159;
+        dial->label.setCaptionBounds({ centre - 26, y, 52, 13 });
+        dial->slider.setBounds(centre - 26, y + 13, 52, 49);
+    };
+    placeBass(bassAmountDial, 0, 0);
+    placeBass(bassFrequencyDial, 1, 0);
+    placeBass(bassShapeDial, 2, 0);
+    placeBass(bassDriveDial, 3, 0);
+    placeBass(bassLowCutDial, 0, 1);
+    placeBass(bassDynamicsDial, 1, 1);
+    placeBass(bassResponseDial, 2, 1);
+    placeBass(bassHarmonicDial, 3, 1);
+    placeBass(bassSubBlendDial, 3, 1);
+    placeBass(bassBodyDial, 3, 1);
+    placeBass(bassSoftenDial, 3, 1);
+    placeBass(bassCrossDial, 0, 1);
+    placeBass(bassShelfDial, 1, 1);
+    placeBass(bassClarityDial, 2, 1);
+    placeBass(bassMixDial, 4, 1);
+    placeBass(bassCompDial, 5, 1);
+    placeMode(bassModeLabel, bassModeBox, 714, 76, 114);
+    bassPageLabel.setBounds(464,141,85,13);
+    for(std::size_t i=0;i<bassPageRadios.size();++i)
+        bassPageRadios[i].setBounds(456,174+static_cast<int>(i)*18,17,18);
+    bassPageRail.setBounds(464,154,2,49);
+    for(std::size_t i=0;i<bassManagementButtons.size();++i)
+        bassManagementButtons[i].setBounds(654,154+static_cast<int>(i)*18,52,16);
+    if (airSpectrum != nullptr) airSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(airAmountDial, 470, 74);
     placeDial(airFrequencyDial, 550, 74);
     placeDial(airShapeDial, 630, 74);
@@ -7826,7 +7953,7 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(airHarmonicDial, 710, 150);
     placeDial(airGuardDial, 710, 150);
     placeMode(airModeLabel, airModeBox, 704, 74, 122);
-    if (warmthSpectrum != nullptr) warmthSpectrum->setBounds(220, 70, 234, 154);
+    if (warmthSpectrum != nullptr) warmthSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(warmthAmountDial, 470, 74);
     placeDial(warmthFrequencyDial, 550, 74);
     placeDial(warmthDriveDial, 630, 74);
@@ -7837,7 +7964,7 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(warmthBiasDial, 710, 150);
     placeDial(warmthBodyDial, 710, 150);
     placeMode(warmthModeLabel, warmthModeBox, 704, 74, 122);
-    if (presenceSpectrum != nullptr) presenceSpectrum->setBounds(220, 70, 234, 154);
+    if (presenceSpectrum != nullptr) presenceSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(presenceAmountDial, 470, 74);
     placeDial(presenceFrequencyDial, 550, 74);
     placeDial(presenceShapeDial, 630, 74);
@@ -7849,7 +7976,7 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(presenceGuardDial, 710, 150);
     placeDial(presenceHarmonicDial, 710, 150);
     placeMode(presenceModeLabel, presenceModeBox, 704, 74, 122);
-    if (spectralSpectrum != nullptr) spectralSpectrum->setBounds(220, 70, 234, 154);
+    if (spectralSpectrum != nullptr) spectralSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(spectralAmountDial, 470, 74);
     placeDial(spectralResponseDial, 550, 74);
     placeDial(spectralRangeDial, 630, 74);
@@ -7860,8 +7987,8 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(spectralCutDial, 710, 150);
     placeDial(spectralAttackDial, 710, 150);
     placeMode(spectralModeLabel, spectralModeBox, 704, 74, 122);
-    if (transientEnvelope != nullptr) transientEnvelope->setBounds(220, 70, 234, 154);
-    if (drumsEnvelope != nullptr) drumsEnvelope->setBounds(220, 70, 234, 154);
+    if (transientEnvelope != nullptr) transientEnvelope->setBounds(standardFxDisplayBounds);
+    if (drumsEnvelope != nullptr) drumsEnvelope->setBounds(standardFxDisplayBounds);
     const std::array<Dial*, 9> drumsDials {
         drumsPunchDial, drumsBodyDial, drumsSnapDial, drumsSizzleDial, drumsRoomDial,
         drumsAttackDial, drumsReleaseDial, drumsSensitivityDial, drumsMixDial };
@@ -7887,7 +8014,7 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(transientDecayTimeDial, 710, 150);
     placeDial(transientBodyWeightDial, 710, 150);
     placeMode(transientModeLabel, transientModeBox, 704, 74, 122);
-    if (stereoScope != nullptr) stereoScope->setBounds(220, 70, 234, 154);
+    if (stereoScope != nullptr) stereoScope->setBounds(standardFxDisplayBounds);
     placeDial(stereoWidthDial, 470, 74);
     placeDial(stereoLowCutDial, 550, 74);
     placeDial(stereoGuardDial, 630, 74);
@@ -7897,9 +8024,11 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(stereoSpreadDial, 630, 150);
     placeDial(stereoTargetDial, 630, 150);
     placeDial(stereoDiffusionDial, 710, 150);
+    placeDial(stereoDelayDial, 710, 150);
+    placeDial(stereoLowWidthDial, 630, 150);
     placeMode(stereoModeLabel, stereoModeBox, 704, 74, 122);
     // Contextual display is left of the control cluster, not above it.
-    if (phaseResponse != nullptr) phaseResponse->setBounds(220, 70, 234, 154);
+    if (phaseResponse != nullptr) phaseResponse->setBounds(standardFxDisplayBounds);
     placeDial(phaseAmountDial, 470, 74);
     placeDial(phaseFrequencyDial, 550, 74);
     placeDial(phaseQDial, 630, 74);
@@ -7933,8 +8062,8 @@ void RadianceAudioProcessorEditor::resized()
     // Include the rotary footprint at the two outer edges only.
     const auto maxCentres = radiancefx::captionLayout::equidistantFromRight(
         803, 52, maxExtents, 829);
-    const int maxGridX = maxCentres.front() - std::max(26, maxExtents.front().left);
-    if (maximizeMeter != nullptr) maximizeMeter->setBounds(220, 70, maxGridX - 226, 154);
+    // Match all standard FX display panels exactly, independently of the knob grid.
+    if (maximizeMeter != nullptr) maximizeMeter->setBounds(standardFxDisplayBounds);
     const auto placeMax = [&maxCentres](Dial* dial, int column, int row)
     {
         const int centre = maxCentres[static_cast<std::size_t>(column)];
@@ -8120,9 +8249,11 @@ void RadianceAudioProcessorEditor::timerCallback()
     // Also handle DAW-state restoration while an existing editor is open.
     const auto restoredModule = static_cast<std::size_t>(processor.getInstanceEffectPage());
     const bool restoredEnhance = processor.getInstanceKickEnhancePage();
-    if (restoredModule != selectedModule || restoredEnhance != kickEnhancePage)
+    const bool restoredManage = processor.getInstanceBassManagePage();
+    if (restoredModule != selectedModule || restoredEnhance != kickEnhancePage || restoredManage != bassManagePage)
     {
         kickEnhancePage = restoredEnhance;
+        bassManagePage = restoredManage;
         selectModule(restoredModule);
     }
     processor.serviceComponentTheme();

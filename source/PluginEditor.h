@@ -397,6 +397,19 @@ private:
     Dial* bassHarmonicDial = nullptr;
     Dial* bassSubBlendDial = nullptr;
     Dial* bassBodyDial = nullptr;
+    Dial* bassDriveDial = nullptr;
+    Dial* bassSoftenDial = nullptr;
+    Dial* bassMixDial = nullptr;
+    Dial* bassCrossDial = nullptr;
+    Dial* bassCompDial = nullptr;
+    Dial* bassShelfDial = nullptr;
+    Dial* bassClarityDial = nullptr;
+    bool bassManagePage = false;
+    KickPageRail bassPageRail;
+    juce::Label bassPageLabel;
+    std::array<juce::ToggleButton,2> bassPageRadios;
+    std::array<juce::ToggleButton,4> bassManagementButtons;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,4> bassManagementAttachments;
     Dial* airAmountDial = nullptr;
     Dial* airFrequencyDial = nullptr;
     Dial* airShapeDial = nullptr;
@@ -463,6 +476,8 @@ private:
     Dial* stereoDiffusionDial = nullptr;
     Dial* stereoSpreadDial = nullptr;
     Dial* stereoTargetDial = nullptr;
+    Dial* stereoDelayDial = nullptr;
+    Dial* stereoLowWidthDial = nullptr;
     class StereoScopeView final : public juce::Component
     {
     public:

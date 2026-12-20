@@ -1,5 +1,38 @@
 # Radiance Changelog
 
+## v1.48.1 — Full-width rotary value windows
+
+- Widen standard-size rotary slider containers and their editable value windows to 76 design pixels, resolving STEREO FREQ, RESP and DELAY clipping and providing the same room on other standard FX knobs. Preserve knob centres, height, fonts, units, precision, captions, existing compact layouts and all DSP. Schema remains 33; the v1.48.0 presets remain valid.
+
+## v1.48.0 — STEREO expansion
+
+- Append Haas, Decorrelation and Dual Band modes; preserve the six existing selection IDs and DSP. Haas generates complementary mid-derived side through an adjustable short delay, Decorrelation uses paired allpass networks, and Dual Band controls the low and high side bands independently. All modes preserve the summed mono signal before downstream processing.
+- Add DELAY and LO WIDTH as contextual knobs on the existing STEREO page. Retain standard display, natural headers, tooltip titles, existing theme and mode navigation.
+- Append sequencer targets 151–152 and advance preset schema to 33. Retain older host-project migration; replace the development Bass Mint preset pack with its schema-33 edition and regenerate INIT.
+- DSP regression and new-mode tests passed at 32–192 kHz; Windows/PHI build, visual and listening checks pending.
+
+## v1.47.2 — Windows build fix
+
+- Replace the new BASS compression strength comparison with JUCE jmax to avoid the Windows SDK max macro (MSVC C2589). Preserve all DSP, layout, parameters and schema 32.
+
+## v1.47.1 — BASS expansion, stage 2
+
+- Append Resonant Cut and Bass Dynamics, bringing BASS to 13 modes. Add independent crossover, stereo-linked low-band compression, shelf, low-mid clarity, mono bass, mid-only processing, low-band audition and 30 Hz rumble filtering.
+- Use KICK-style PROCESS/MANAGE lower-row radios with compact controls; retain the standard display, full tooltip titles and common MIX/COMP. Remember the selected section per instance. Local MIX blends the complete BASS stage, and neutral management settings leave the existing DSP unchanged.
+- Append four continuous sequencer targets (147–150), increase schema to 32, and retain host migration. Delete the previous development INIT preset to regenerate it.
+- Standalone tests passed at 32–192 kHz, including sample-exact comparison of all 11 v1.47.0 modes at neutral management settings, low-band selectivity and mono compatibility measurements. Windows build and PHI visual/listening checks pending.
+
+## v1.47.0 — BASS expansion, stage 1
+
+- Append Saturation, Octave Up, Synthesis and Wavefold to the original seven BASS modes, retaining existing choice indices and sample-exact legacy processing at default MIX. New modes apply low-band corrections to the original input; the Synthesis sine follows input level and uses FREQ.
+- Add DRIVE, SOFT (Softening) and local MIX with smooth automation and sequencer/MIDI Learn support. Use a single six-column compact BASS page with the original 234 × 154 display; no new tab.
+- Append three sequencer targets and increment sound preset schema to 31 (146 choices). Existing host state migrates with neutral legacy defaults; development presets must use the current schema. Remove the old generated INIT manually to allow recreation.
+- Standalone DSP tests pass at 32–192 kHz, including measured mode strength, octave generation, silence, mono equality, moving parameters and sample-exact comparison of all seven legacy modes against v1.46.5. Windows/PHI listening and build pending.
+
+## v1.46.5 — Standard Maximize display size
+
+- Use the same fixed 234 × 154 design-pixel display rectangle at (220, 70) as the standard FX displays. Do not derive Maximize display width from the knob grid. Internal meter layout remains responsive, with all readouts and MATCH contained within its bounds. Preserve the equidistant knob grid, tooltips, other FX layout and DSP. Standalone meter/caption and tooltip audits passed; Windows/PHI visual check pending.
+
 ## v1.46.4 — Consistent control help
 
 - Restore the Template information-strip tooltip format: full local control name followed by a concise functional description, no plug-in/module prefix on individual controls and no duplicate title. Preserve full host/automation names, IDs and the abbreviated visible captions.

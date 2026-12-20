@@ -157,6 +157,8 @@ public:
     int getInstanceEffectPage() const noexcept { return instanceEffectPage.load(); }
     void setInstanceEffectPage(int value) noexcept
     { instanceEffectPage.store(juce::jlimit(0, static_cast<int>(modulePower.size()) - 1, value)); }
+    bool getInstanceBassManagePage() const noexcept { return instanceBassManagePage.load(); }
+    void setInstanceBassManagePage(bool value) noexcept { instanceBassManagePage.store(value); }
     bool getInstanceKickEnhancePage() const noexcept { return instanceKickEnhancePage.load(); }
     void setInstanceKickEnhancePage(bool value) noexcept { instanceKickEnhancePage.store(value); }
     // Global live theme, shared by every editor, independent of host/preset state.
@@ -216,7 +218,7 @@ private:
     static templateTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> instanceZoom { 100 };
     std::atomic<int> instanceEffectPage { 0 };
-    std::atomic<bool> instanceKickEnhancePage { false };
+    std::atomic<bool> instanceKickEnhancePage { false }, instanceBassManagePage { false };
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);
@@ -250,7 +252,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 30;
+    static constexpr int stateSchemaVersion = 33;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -274,6 +276,17 @@ private:
         std::atomic<float>* bassHarmonic = nullptr;
         std::atomic<float>* bassSubBlend = nullptr;
         std::atomic<float>* bassBody = nullptr;
+        std::atomic<float>* bassDrive = nullptr;
+        std::atomic<float>* bassSoften = nullptr;
+        std::atomic<float>* bassMix = nullptr;
+        std::atomic<float>* bassCross = nullptr;
+        std::atomic<float>* bassComp = nullptr;
+        std::atomic<float>* bassShelf = nullptr;
+        std::atomic<float>* bassClarity = nullptr;
+        std::atomic<float>* bassMono = nullptr;
+        std::atomic<float>* bassMid = nullptr;
+        std::atomic<float>* bassSolo = nullptr;
+        std::atomic<float>* bassRumble = nullptr;
         std::atomic<float>* airAmount = nullptr;
         std::atomic<float>* airFrequency = nullptr;
         std::atomic<float>* airMode = nullptr;
@@ -334,6 +347,8 @@ private:
         std::atomic<float>* stereoDiffusion = nullptr;
         std::atomic<float>* stereoSpread = nullptr;
         std::atomic<float>* stereoTarget = nullptr;
+        std::atomic<float>* stereoDelay = nullptr;
+        std::atomic<float>* stereoLowWidth = nullptr;
         std::atomic<float>* phaseAmount = nullptr;
         std::atomic<float>* phaseFrequency = nullptr;
         std::atomic<float>* phaseQ = nullptr;
@@ -462,8 +477,11 @@ private:
     radiancefx::excitedisplay::Capture exciteDisplayCapture;
     radiancefx::Exciter exciter;
     radiancefx::Bass bass;
-    LinearSmoother bassLevel, bassTuning, bassShape, bassCutCoefficient, bassCutMix;
+    radiancefx::BassManagement bassManager;
+    LinearSmoother bassLevel, bassLocalMix, bassTuning, bassShape, bassCutCoefficient, bassCutMix;
     LinearSmoother bassResponseCoefficient, bassDynamics, bassHarmonic, bassSubBlend, bassBody;
+    LinearSmoother bassDrive, bassSoften, bassCrossTuning, bassComp, bassShelf, bassClarity, bassMono, bassMid, bassSolo, bassRumble;
+    float lastBassCross = 0.0f;
     float lastBassLowCut = 0.0f, lastBassResponse = 0.0f;
     std::atomic<bool> bassDisplayEnabled { false };
     radiancefx::excitedisplay::BassCapture bassDisplayCapture;
@@ -512,7 +530,7 @@ private:
     radiancefx::Stereo stereo;
     LinearSmoother stereoWidth, stereoTuning;
     LinearSmoother stereoLowCutCoefficient, stereoGuard, stereoResponseCoefficient;
-    LinearSmoother stereoFocusQ, stereoDiffusion, stereoSpread, stereoTarget;
+    LinearSmoother stereoFocusQ, stereoDiffusion, stereoSpread, stereoTarget, stereoDelay, stereoLowWidth;
     float lastStereoLowCut = 0.0f, lastStereoResponse = 0.0f;
     std::atomic<bool> stereoDisplayEnabled { false };
     radiancefx::stereodisplay::Capture stereoDisplayCapture;

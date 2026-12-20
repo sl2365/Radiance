@@ -15,7 +15,7 @@
 
 # Introduction
 
-**Radiance** is a Windows x64 VST3 enhancement plugin by Dead Channel Audio. Version 1.46.4 includes twelve independently switchable engines that provide harmonic excitation, bass and air enhancement, tonal shaping, transient control, stereo and phase processing, loudness maximisation, and dedicated kick and drum enhancement.
+**Radiance** is a Windows x64 VST3 enhancement plugin by Dead Channel Audio. Version 1.48.1 includes twelve independently switchable engines that provide harmonic excitation, bass and air enhancement, tonal shaping, transient control, stereo and phase processing, loudness maximisation, and dedicated kick and drum enhancement.
 
 Use individual engines for subtle correction or combine them for more creative sound shaping. Three sequencers and an independent Gate provide rhythmic modulation and processing.
 
@@ -94,17 +94,23 @@ Adds harmonics to improve definition and brightness. Level-adaptive generation k
 
 ### BASS
 
-Enhances bass weight, attack or perceived low-frequency detail. FREQ determines the region of interest.
+Enhances bass weight, attack or perceived low-frequency detail, and can transform the selected low band. FREQ determines the region of interest unless CROSS overrides it. The two radio buttons select PROCESS or MANAGE controls below the common top row. MIX and COMP are available in both sections; switching sections does not change the sound.
 
 | Mode | Description |
 | --- | --- |
+| Bass Dynamics | Stereo-linked low-band dynamics with DYN controlling onset emphasis. |
 | Bass Punch | Reinforces bass attacks with a modest sustained lift. |
 | Dynamic Bass | Adds more bass at lower signal levels. |
 | Harmonics | Generates upper bass harmonics for better audibility. |
+| Octave Up | Blends the isolated low-frequency component towards a smooth octave-up harmonic. |
 | Resonant | Reinforces a band around FREQ. |
+| Resonant Cut | Resonant high-pass shaping; AMOUNT blends towards the filtered signal and SHAPE adjusts resonance. |
+| Saturation | Progressive soft saturation of the low-band component. |
 | Subharmonic | Tracks a lower octave from bass zero crossings; best on single notes. |
+| Synthesis | Input-envelope-controlled sine reinforcement at FREQ; especially useful for percussion. |
 | Tight Bass | Strengthens upper bass and attacks while reducing deep rumble. |
 | Virtual Bass | Generates smooth second/third harmonics for smaller speakers, with less deep added bass. |
+| Wavefold | More aggressive folding of the low-frequency component for sound design. |
 
 | Control | Function |
 | --- | --- |
@@ -117,10 +123,23 @@ Enhances bass weight, attack or perceived low-frequency detail. FREQ determines 
 | HARM | Harmonics / Virtual Bass: −100% to 100%; even/odd balance. |
 | SUB | Subharmonic: 0–100%; source bass versus octave-down signal (50% original balance). |
 | BODY | Resonant / Tight Bass: 0–100%; adds low-end weight. |
+| DRIVE | Saturation / Octave Up / Synthesis / Wavefold: 0–100%; sets the strength of the transformation (default 50%). |
+| SOFT | 0–100%; smooths the added correction and, in Synthesis, slows envelope response (default 0%). |
+| MIX | 0–100%; local dry/wet blend of the entire BASS stage (default 100%). |
+| COMP | 0–100%; independent stereo-linked low-band compression in every mode; RESP sets detector/recovery speed. |
+| CROSS | FOLLOW (0) or up to 400 Hz; overrides the working bass-band frequency. In Synthesis, FREQ still sets oscillator pitch. |
+| SHELF | −12 to 12 dB; low-band cut or boost. |
+| CLARITY | 0–100%; reduces low-mid buildup above the chosen bass band. |
+| MONO | Progressively centres low-frequency side content without changing the mid signal. |
+| MID | Restricts generated enhancement and tone/dynamics corrections to the mid channel, retaining the original side signal. |
+| SOLO | Auditions the resulting low band; turn off for normal playback. |
+| RUMBLE | Two-pole 30 Hz high-pass to remove extreme lows. |
 
-**Try:** Bass Punch on kicks, Tight Bass on muddy loops or Virtual Bass on material intended for small speakers. The added spectrum can include removed content; it shows magnitude, not sign.
+The independent management controls operate with AMOUNT at zero and stay active when PROCESS is selected. BASS power and MIX affect the complete stage. The bass-band filters have overlapping, gradual slopes rather than brick-wall separation.
 
-*Original-mode settings:* SHAPE, DYN, HARM and BODY 0%; LO CUT OFF; RESP 90 ms; SUB 50%.
+**Try:** Bass Punch on kicks, Tight Bass on muddy loops or Virtual Bass on material intended for small speakers. Try Synthesis on isolated kicks with FREQ tuned to the desired fundamental, Saturation for warmth, or Wavefold for exaggerated colour. Octave Up is waveshaping, not general-purpose pitch shifting. Synthesis follows the input level and uses a fixed oscillator frequency, not note tracking. Enhancement modes retain the dry upper band, but nonlinear corrections may contain upper harmonics and intermodulation. Management controls such as SOLO and RUMBLE may change the complete signal. Saturation and Wavefold are not oversampled. Use OUT trim if needed. The added spectrum can include removed content; it shows magnitude, not sign.
+
+*Original-mode settings:* SHAPE, DYN, HARM and BODY 0%; LO CUT OFF; RESP 90 ms; SUB 50%; MIX 100%. DRIVE and SOFT are inactive in the original seven modes. COMP, SHELF and CLARITY default to zero, CROSS follows FREQ, and all management switches default to off.
 
 ### AIR
 
@@ -268,13 +287,16 @@ This is gain compensation, not limiting. There is no lookahead, and sudden peaks
 
 ### STEREO
 
-Adjusts existing left/right differences and, in Spatial mode, can generate new side information.
+Adjusts existing left/right differences and creates artificial stereo from mono material in Spatial, Haas and Decorrelation modes.
 
 | Mode | Description |
 | --- | --- |
+| Decorrelation | Creates complementary side audio using two short allpass networks; DIFF controls their diffusion. |
+| Dual Band | Independent bipolar low- and high-band width around FREQ; WIDTH controls highs, LO WIDTH controls lows. |
 | Dynamic | Adapts widening/narrowing to existing stereo activity. |
 | Focus | Changes width around FREQ; Q sets the bandwidth. |
 | Full Band | Entire stereo image; with LO CUT and GUARD off, 100% gives four times the side amplitude, and −100% gives mono. |
+| Haas | Creates complementary stereo with an adjustable short delay; SPREAD controls the generated side level. |
 | High Band | Changes width mostly above FREQ. |
 | Low Band | Changes width mostly below FREQ. |
 | Spatial | Widens high-frequency content and generates decorrelated side audio from mid; negative WIDTH narrows the whole image. |
@@ -282,20 +304,22 @@ Adjusts existing left/right differences and, in Spatial mode, can generate new s
 | Control | Function |
 | --- | --- |
 | WIDTH | −100% to 100%; narrow or widen (0% neutral, centre detent). |
-| FREQ | 40–4000 Hz; crossover, Focus centre or Spatial bass protection. Hidden in Full Band and Dynamic. |
+| FREQ | 40–4000 Hz; crossover, Focus centre or bass protection for artificial stereo. Hidden in Full Band and Dynamic. |
 | LO CUT | OFF–600 Hz; high-pass filters only the width modification, preserving the original bass image (default OFF). |
 | GUARD | 0–100%; restrains widening when side energy is already substantial (default 0%). |
 | RESP | 10–250 ms; GUARD/Dynamic response (default 65 ms); inactive when neither detector is used. |
 | Q | Focus: 0.35–4; higher values narrow the affected band (default 0.71). |
-| SPREAD | Spatial: 0–100%; generated side amount (default 50%). |
-| DIFF | Spatial: 0–100%; diffusion of generated side (default 50%). |
+| SPREAD | Spatial, Haas and Decorrelation: 0–100%; generated side amount (default 50%). |
+| DIFF | Spatial and Decorrelation: 0–100%; diffusion of generated side (default 50%). |
 | TARGET | Dynamic: 0–100%; adaptive stereo reference (default 50%). |
+| DELAY | Haas: 0.2–20 ms; complementary side delay (default 8 ms). |
+| LO WIDTH | Dual Band: −100% to 100%; independently adjusts low-band width (default 0%). |
 
-SPREAD and DIFF act with positive WIDTH. All six modes modify only the side signal, preserving the summed mono signal before downstream processing. Spatial can create width from identical L/R audio in a stereo bus; a mono host bus remains unchanged.
+SPREAD, DIFF and DELAY act with positive WIDTH in the relevant artificial stereo modes. All nine modes modify only the side signal, preserving the summed mono signal before downstream processing. Spatial, Haas and Decorrelation can create width from identical L/R audio in a stereo bus; a mono host bus remains unchanged. Dual Band with both widths at −100%, GUARD and LO CUT off, gives mono.
 
 **Try:** Low Band with negative WIDTH to centre bass, or Spatial to widen narrow sounds. Check the correlation meter and mono compatibility when widening heavily. GUARD cannot guarantee positive correlation.
 
-Spatial uses a short internal side delay/diffusion without delaying the dry/mid path or adding reported latency. Original modes retain their sound at the additional controls' defaults.
+Spatial, Haas and Decorrelation use internal delays or diffusion without delaying the dry/mid path or adding reported latency. Haas is a complementary side-only implementation, rather than delaying one entire channel. Each stereo channel may have differing frequency response; summed mono remains unchanged, but stronger settings can sound phasey or reduce correlation. Original modes retain their sound at the additional controls' defaults.
 
 ### PHASE
 

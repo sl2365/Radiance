@@ -99,6 +99,7 @@ void RadianceAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
     state.removeProperty("instanceZoom", nullptr);
     state.removeProperty("instanceEffectPage", nullptr);
     state.removeProperty("instanceKickEnhancePage", nullptr);
+    state.removeProperty("instanceBassManagePage", nullptr);
     state.removeProperty("instanceMaximizeProtectPage", nullptr);
 }
 
@@ -543,6 +544,9 @@ juce::Result RadianceAudioProcessor::validateAndPrepareState(juce::ValueTree& st
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 32) return 150; // Host project migration only.
+            if (schema == 31) return 146; // Host project migration only.
+            if (schema == 30) return 143; // Host project migration only.
             if (schema == 29) return 141; // Host project migration only.
             if (schema == 28) return 141; // Host project migration only.
             if (schema == 27) return 138; // Host project migration only.
@@ -729,7 +733,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassFrequency", 1), "Bass Frequency",
         bassFreqRange, 90.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("bassMode", 1), "Bass Mode",
-        juce::StringArray { "Bass Punch", "Dynamic Bass", "Harmonics", "Resonant", "Subharmonic", "Tight Bass", "Virtual Bass" }, 2));
+        juce::StringArray { "Bass Punch", "Dynamic Bass", "Harmonics", "Resonant", "Subharmonic", "Tight Bass", "Virtual Bass", "Saturation", "Octave Up", "Synthesis", "Wavefold", "Resonant Cut", "Bass Dynamics" }, 2));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassShape", 1), "Bass Shape",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
     layout.push_back(std::make_unique<APF>(juce::ParameterID("bassLowCut", 1), "Bass Low Cut",
@@ -876,7 +880,7 @@ RadianceAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoFrequency", 1), "Stereo Frequency",
         stereoFrequencyRange, 200.0f, juce::AudioParameterFloatAttributes().withLabel("Hz")));
     layout.push_back(std::make_unique<APC>(juce::ParameterID("stereoMode", 1), "Stereo Mode",
-        juce::StringArray { "Full Band", "High Band", "Low Band", "Spatial", "Focus", "Dynamic" }, 0));
+        juce::StringArray { "Full Band", "High Band", "Low Band", "Spatial", "Focus", "Dynamic", "Haas", "Decorrelation", "Dual Band" }, 0));
     auto stereoLowCutRange = juce::NormalisableRange<float>(0.0f, 600.0f, 0.0f);
     stereoLowCutRange.setSkewForCentre(100.0f);
     layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoLowCut", 1), "Stereo Low Cut",
@@ -1164,6 +1168,32 @@ RadianceAudioProcessor::createParameterLayout()
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
             juce::NormalisableRange<float>(1.0f, 100.0f, 0.0f), 2.0f, gateTimeAttributes));
 
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassDrive", 1), "Bass Drive",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 50.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassSoften", 1), "Bass Softening",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassMix", 1), "Bass Mix",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 100.0f, percentageAttributes));
+
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassCross", 1), "Bass Crossover",
+        juce::NormalisableRange<float>(0.0f, 400.0f, 0.0f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel("Hz")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassComp", 1), "Bass Compression",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassShelf", 1), "Bass Shelf",
+        juce::NormalisableRange<float>(-12.0f, 12.0f, 0.0f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("bassClarity", 1), "Bass Clarity",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("bassMono", 1), "Bass Mono", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("bassMid", 1), "Bass Mid Only", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("bassSolo", 1), "Bass Solo", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("bassRumble", 1), "Bass Rumble", false));
+
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoDelay", 1), "Stereo Delay",
+        juce::NormalisableRange<float>(0.2f, 20.0f, 0.0f), 8.0f, juce::AudioParameterFloatAttributes().withLabel("ms")));
+    layout.push_back(std::make_unique<APF>(juce::ParameterID("stereoLowWidth", 1), "Stereo Low Width",
+        juce::NormalisableRange<float>(-100.0f, 100.0f, 0.0f), 0.0f, percentageAttributes));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -1204,6 +1234,17 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.bassHarmonic = bind("bassHarmonic");
     raw.bassSubBlend = bind("bassSubBlend");
     raw.bassBody = bind("bassBody");
+    raw.bassDrive = bind("bassDrive");
+    raw.bassSoften = bind("bassSoften");
+    raw.bassMix = bind("bassMix");
+    raw.bassCross = bind("bassCross");
+    raw.bassComp = bind("bassComp");
+    raw.bassShelf = bind("bassShelf");
+    raw.bassClarity = bind("bassClarity");
+    raw.bassMono = bind("bassMono");
+    raw.bassMid = bind("bassMid");
+    raw.bassSolo = bind("bassSolo");
+    raw.bassRumble = bind("bassRumble");
     raw.airAmount = bind("airAmount");
     raw.airFrequency = bind("airFrequency");
     raw.airMode = bind("airMode");
@@ -1264,6 +1305,8 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.stereoDiffusion = bind("stereoDiffusion");
     raw.stereoSpread = bind("stereoSpread");
     raw.stereoTarget = bind("stereoTarget");
+    raw.stereoDelay = bind("stereoDelay");
+    raw.stereoLowWidth = bind("stereoLowWidth");
     raw.phaseAmount = bind("phaseAmount");
     raw.phaseFrequency = bind("phaseFrequency");
     raw.phaseQ = bind("phaseQ");
@@ -1581,8 +1624,10 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     for (std::size_t i = 0; i < exciteModeWeights.size(); ++i)
         resetSmoother(exciteModeWeights[i], static_cast<int>(i) == exciteMode ? 1.0f : 0.0f);
     bass.prepare(currentSampleRate);
+    bassManager.prepare(currentSampleRate);
     resetSmoother(bassLevel, load(modulePower[1]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, load(raw.bassAmount) * 0.01f) : 0.0f);
+    resetSmoother(bassLocalMix, juce::jlimit(0.0f, 1.0f, load(raw.bassMix) * 0.01f));
     lastBassFrequency = load(raw.bassFrequency);
     resetSmoother(bassTuning, radiancefx::Bass::tuning(lastBassFrequency, currentSampleRate));
     resetSmoother(bassShape, juce::jlimit(-1.0f, 1.0f, load(raw.bassShape) * 0.01f));
@@ -1595,6 +1640,18 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(bassHarmonic, juce::jlimit(-1.0f, 1.0f, load(raw.bassHarmonic) * 0.01f));
     resetSmoother(bassSubBlend, juce::jlimit(0.0f, 1.0f, load(raw.bassSubBlend) * 0.01f));
     resetSmoother(bassBody, juce::jlimit(0.0f, 1.0f, load(raw.bassBody) * 0.01f));
+    resetSmoother(bassDrive, juce::jlimit(0.0f, 1.0f, load(raw.bassDrive) * 0.01f));
+    resetSmoother(bassSoften, juce::jlimit(0.0f, 1.0f, load(raw.bassSoften) * 0.01f));
+    lastBassCross = load(raw.bassCross)>0.0f ? load(raw.bassCross) : lastBassFrequency;
+    resetSmoother(bassCrossTuning, radiancefx::BassManagement::tuning(lastBassCross, currentSampleRate));
+    const float bassManageMix = load(modulePower[1]) >= 0.5f ? 1.0f : 0.0f;
+    resetSmoother(bassComp, bassManageMix * load(raw.bassComp)*0.01f);
+    resetSmoother(bassShelf, bassManageMix * (juce::Decibels::decibelsToGain(load(raw.bassShelf))-1.0f));
+    resetSmoother(bassClarity, bassManageMix * load(raw.bassClarity)*0.01f);
+    resetSmoother(bassMono, bassManageMix * load(raw.bassMono));
+    resetSmoother(bassMid, load(raw.bassMid));
+    resetSmoother(bassSolo, bassManageMix * load(raw.bassSolo));
+    resetSmoother(bassRumble, bassManageMix * load(raw.bassRumble));
     const int bassMode = juce::jlimit(0, static_cast<int>(radiancefx::Bass::count) - 1,
         static_cast<int>(std::lround(load(raw.bassMode))));
     for (std::size_t i = 0; i < bassModeWeights.size(); ++i)
@@ -1705,6 +1762,8 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(stereoDiffusion, juce::jlimit(0.0f, 1.0f, load(raw.stereoDiffusion) * 0.01f));
     resetSmoother(stereoSpread, juce::jlimit(0.0f, 1.0f, load(raw.stereoSpread) * 0.01f));
     resetSmoother(stereoTarget, juce::jlimit(0.0f, 1.0f, load(raw.stereoTarget) * 0.01f));
+    resetSmoother(stereoDelay, load(raw.stereoDelay));
+    resetSmoother(stereoLowWidth, load(modulePower[7]) >= 0.5f ? load(raw.stereoLowWidth) * 0.01f : 0.0f);
     const int stereoMode = juce::jlimit(0, static_cast<int>(radiancefx::Stereo::count) - 1,
         static_cast<int>(std::lround(load(raw.stereoMode))));
     for (std::size_t i = 0; i < stereoModeWeights.size(); ++i)
@@ -2225,6 +2284,8 @@ void RadianceAudioProcessor::processBlock(
     bassLevel.setTargetValue(load(modulePower[1]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::bassAmountTargetChoice,
             raw.bassAmount) * 0.01f) : 0.0f);
+    bassLocalMix.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
+        radiancefx::sequencer::bassMixTargetChoice, raw.bassMix) * 0.01f));
     const float bassFrequency = sequenced(radiancefx::sequencer::bassFrequencyTargetChoice, raw.bassFrequency);
     if (bassFrequency != lastBassFrequency)
     {
@@ -2254,6 +2315,25 @@ void RadianceAudioProcessor::processBlock(
         radiancefx::sequencer::bassSubBlendTargetChoice, raw.bassSubBlend) * 0.01f));
     bassBody.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
         radiancefx::sequencer::bassBodyTargetChoice, raw.bassBody) * 0.01f));
+    bassDrive.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
+        radiancefx::sequencer::bassDriveTargetChoice, raw.bassDrive) * 0.01f));
+    bassSoften.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(
+        radiancefx::sequencer::bassSoftenTargetChoice, raw.bassSoften) * 0.01f));
+    const float cross = sequenced(radiancefx::sequencer::bassCrossTargetChoice, raw.bassCross);
+    const float effectiveCross = cross > 0.0f ? cross : bassFrequency;
+    if(effectiveCross != lastBassCross)
+    {
+        lastBassCross=effectiveCross;
+        bassCrossTuning.setTargetValue(radiancefx::BassManagement::tuning(effectiveCross,currentSampleRate));
+    }
+    const float bassManageMix = load(modulePower[1]) >= 0.5f ? 1.0f : 0.0f;
+    bassComp.setTargetValue(bassManageMix * juce::jlimit(0.0f,1.0f,sequenced(radiancefx::sequencer::bassCompTargetChoice,raw.bassComp)*0.01f));
+    bassShelf.setTargetValue(bassManageMix * (juce::Decibels::decibelsToGain(sequenced(radiancefx::sequencer::bassShelfTargetChoice,raw.bassShelf))-1.0f));
+    bassClarity.setTargetValue(bassManageMix * juce::jlimit(0.0f,1.0f,sequenced(radiancefx::sequencer::bassClarityTargetChoice,raw.bassClarity)*0.01f));
+    bassMono.setTargetValue(bassManageMix * load(raw.bassMono));
+    bassMid.setTargetValue(load(raw.bassMid));
+    bassSolo.setTargetValue(bassManageMix * load(raw.bassSolo));
+    bassRumble.setTargetValue(bassManageMix * load(raw.bassRumble));
     const int bassMode = juce::jlimit(0, static_cast<int>(radiancefx::Bass::count) - 1,
         static_cast<int>(std::lround(load(raw.bassMode))));
     for (std::size_t i = 0; i < bassModeWeights.size(); ++i)
@@ -2440,6 +2520,9 @@ void RadianceAudioProcessor::processBlock(
     stereoDiffusion.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::stereoDiffusionTargetChoice, raw.stereoDiffusion) * 0.01f));
     stereoSpread.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::stereoSpreadTargetChoice, raw.stereoSpread) * 0.01f));
     stereoTarget.setTargetValue(juce::jlimit(0.0f, 1.0f, sequenced(radiancefx::sequencer::stereoTargetTargetChoice, raw.stereoTarget) * 0.01f));
+    stereoDelay.setTargetValue(juce::jlimit(0.2f, 20.0f, sequenced(radiancefx::sequencer::stereoDelayTargetChoice, raw.stereoDelay)));
+    stereoLowWidth.setTargetValue(load(modulePower[7]) >= 0.5f
+        ? juce::jlimit(-1.0f, 1.0f, sequenced(radiancefx::sequencer::stereoLowWidthTargetChoice, raw.stereoLowWidth) * 0.01f) : 0.0f);
     const int stereoMode = juce::jlimit(0, static_cast<int>(radiancefx::Stereo::count) - 1,
         static_cast<int>(std::lround(load(raw.stereoMode))));
     for (std::size_t i = 0; i < stereoModeWeights.size(); ++i)
@@ -2654,7 +2737,12 @@ void RadianceAudioProcessor::processBlock(
     const bool exciteActive = active(exciteLevel);
     bool captureExcite = exciteDisplayCapture.beginBlock(
         exciteDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(0), currentSampleRate, activeChannels > 1);
-    const bool bassActive = active(bassLevel);
+    const auto bassManagementActive = [this, &active]() noexcept
+    {
+        return active(bassComp) || bassShelf.isSmoothing() || std::abs(bassShelf.getCurrentValue()) > 0.000001f
+            || active(bassClarity) || active(bassMono) || active(bassSolo) || active(bassRumble);
+    };
+    const bool bassActive = (active(bassLevel) || bassManagementActive()) && active(bassLocalMix);
     bool captureBass = bassDisplayCapture.beginBlock(
         bassDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(1), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::bassWindowLength(currentSampleRate));
@@ -2684,7 +2772,12 @@ void RadianceAudioProcessor::processBlock(
     bool captureTransient = transientDisplayCapture.beginBlock(
         transientDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(6), currentSampleRate, activeChannels > 1);
     const auto stereoNonNeutral = [this]() noexcept
-    { return stereoWidth.isSmoothing() || std::abs(stereoWidth.getCurrentValue()) > 0.000001f; };
+    {
+        const auto& dual = stereoModeWeights[radiancefx::Stereo::dualBand];
+        return stereoWidth.isSmoothing() || std::abs(stereoWidth.getCurrentValue()) > 0.000001f
+            || ((dual.isSmoothing() || dual.getCurrentValue() > 0.000001f)
+                && (stereoLowWidth.isSmoothing() || std::abs(stereoLowWidth.getCurrentValue()) > 0.000001f));
+    };
     const bool stereoActive = activeChannels > 1 && stereoNonNeutral();
     bool captureStereo = stereoDisplayCapture.beginBlock(
         stereoDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(7), currentSampleRate, activeChannels > 1);
@@ -2760,6 +2853,8 @@ void RadianceAudioProcessor::processBlock(
     }
     if (!bassActive)
     {
+        bassLevel.skip(sampleCount);
+        bassLocalMix.skip(sampleCount);
         bassTuning.skip(sampleCount);
         bassShape.skip(sampleCount);
         bassCutCoefficient.skip(sampleCount);
@@ -2769,6 +2864,16 @@ void RadianceAudioProcessor::processBlock(
         bassHarmonic.skip(sampleCount);
         bassSubBlend.skip(sampleCount);
         bassBody.skip(sampleCount);
+        bassDrive.skip(sampleCount);
+        bassSoften.skip(sampleCount);
+        bassCrossTuning.skip(sampleCount);
+        bassComp.skip(sampleCount);
+        bassShelf.skip(sampleCount);
+        bassClarity.skip(sampleCount);
+        bassMono.skip(sampleCount);
+        bassMid.skip(sampleCount);
+        bassSolo.skip(sampleCount);
+        bassRumble.skip(sampleCount);
         for (auto& weight : bassModeWeights) weight.skip(sampleCount);
     }
     if (!airActive)
@@ -2842,6 +2947,8 @@ void RadianceAudioProcessor::processBlock(
         stereoDiffusion.skip(sampleCount);
         stereoSpread.skip(sampleCount);
         stereoTarget.skip(sampleCount);
+        stereoDelay.skip(sampleCount);
+        stereoLowWidth.skip(sampleCount);
         for (auto& weight : stereoModeWeights) weight.skip(sampleCount);
         if (activeChannels < 2) stereo.reset();
     }
@@ -3036,20 +3143,54 @@ void RadianceAudioProcessor::processBlock(
         if (bassActive)
         {
             const float bassAmount = bassLevel.getNextValue();
+            const float synthesisTuning = bassTuning.getNextValue();
+            const float crossTuning = bassCrossTuning.getNextValue();
+            const float midOnly = bassMid.getNextValue();
             const radiancefx::Bass::Settings settings {
-                bassTuning.getNextValue(), bassShape.getNextValue(),
+                crossTuning, bassShape.getNextValue(),
                 bassCutCoefficient.getNextValue(), bassCutMix.getNextValue(),
                 bassResponseCoefficient.getNextValue(), bassDynamics.getNextValue(),
-                bassHarmonic.getNextValue(), bassSubBlend.getNextValue(), bassBody.getNextValue()
+                bassHarmonic.getNextValue(), bassSubBlend.getNextValue(), bassBody.getNextValue(),
+                bassDrive.getNextValue(), bassSoften.getNextValue(), synthesisTuning
             };
             radiancefx::Bass::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
                 weights[i] = bassModeWeights[i].getNextValue();
             if (bassAmount > 0.000001f)
             {
-                wetL += bassAmount * bass.generated(bassInputL, 0, settings, weights);
-                if (right != nullptr)
-                    wetR += bassAmount * bass.generated(bassInputR, 1, settings, weights);
+                if (right != nullptr && midOnly > 0.0f)
+                {
+                    const float mid=0.5f*(bassInputL+bassInputR);
+                    float dl=bass.generated(bassInputL+midOnly*(mid-bassInputL),0,settings,weights);
+                    float dr=bass.generated(bassInputR+midOnly*(mid-bassInputR),1,settings,weights);
+                    const float correction=0.5f*(dl+dr);
+                    dl+=midOnly*(correction-dl); dr+=midOnly*(correction-dr);
+                    wetL+=bassAmount*dl; wetR+=bassAmount*dr;
+                }
+                else
+                {
+                    wetL += bassAmount * bass.generated(bassInputL, 0, settings, weights);
+                    if (right != nullptr)
+                        wetR += bassAmount * bass.generated(bassInputR, 1, settings, weights);
+                }
+            }
+            const float dynamicStrength=bassAmount*weights[radiancefx::Bass::bassDynamics];
+            const radiancefx::BassManagement::Settings management {
+                crossTuning, settings.response, juce::jmax(bassComp.getNextValue(), 0.55f * dynamicStrength),
+                dynamicStrength*settings.dynamics, bassShelf.getNextValue(), bassClarity.getNextValue(),
+                bassMono.getNextValue(), bassRumble.getNextValue(), bassSolo.getNextValue(), midOnly
+            };
+            bassManager.process(wetL,wetR,right!=nullptr,management);
+            const float localMix = bassLocalMix.getNextValue();
+            if (localMix <= 0.0f)
+            {
+                wetL = bassInputL;
+                if (right != nullptr) wetR = bassInputR;
+            }
+            else if (localMix < 1.0f)
+            {
+                wetL = bassInputL + localMix * (wetL - bassInputL);
+                if (right != nullptr) wetR = bassInputR + localMix * (wetR - bassInputR);
             }
         }
         if (captureBass)
@@ -3168,12 +3309,13 @@ void RadianceAudioProcessor::processBlock(
             const float tuning = stereoTuning.getNextValue();
             const radiancefx::Stereo::Settings controls {
                 stereoLowCutCoefficient.getNextValue(), stereoGuard.getNextValue(), stereoResponseCoefficient.getNextValue(),
-                stereoFocusQ.getNextValue(), stereoDiffusion.getNextValue(), stereoSpread.getNextValue(), stereoTarget.getNextValue()
+                stereoFocusQ.getNextValue(), stereoDiffusion.getNextValue(), stereoSpread.getNextValue(), stereoTarget.getNextValue(),
+                stereoDelay.getNextValue(), stereoLowWidth.getNextValue()
             };
             radiancefx::Stereo::Weights weights {};
             for (std::size_t i = 0; i < weights.size(); ++i)
                 weights[i] = stereoModeWeights[i].getNextValue();
-            if (std::abs(width) > 0.000001f)
+            if (std::abs(width) > 0.000001f || (weights[radiancefx::Stereo::dualBand] > 0.0f && std::abs(controls.lowWidth) > 0.000001f))
                 stereo.process(wetL, wetR, width, tuning, controls, weights);
         }
         if (captureStereo)
@@ -3265,8 +3407,10 @@ void RadianceAudioProcessor::processBlock(
     sequencerDisplaySteps.store(displaySnapshot, std::memory_order_relaxed);
     if (exciteActive && !active(exciteLevel))
         exciter.reset();
-    if (bassActive && !active(bassLevel))
+    if (bassActive && (!active(bassLevel) || !active(bassLocalMix)))
         bass.reset();
+    if (bassActive && (!active(bassLocalMix) || (!active(bassLevel) && !bassManagementActive())))
+        bassManager.reset();
     if (airActive && !active(airLevel))
         air.reset();
     if (warmthActive && warmthLevel.getCurrentValue() <= 0.000001f && !warmthLevel.isSmoothing())
@@ -3305,6 +3449,7 @@ void RadianceAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
     state.setProperty("instanceEffectPage", getInstanceEffectPage(), nullptr);
     state.setProperty("instanceKickEnhancePage", getInstanceKickEnhancePage() ? 1 : 0, nullptr);
+    state.setProperty("instanceBassManagePage", getInstanceBassManagePage() ? 1 : 0, nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -3325,6 +3470,9 @@ void RadianceAudioProcessor::setStateInformation(const void* data, int size)
         && effectPage < static_cast<double>(modulePower.size());
     const bool validEnhancePage = dca::presetState::number(state.getProperty("instanceKickEnhancePage"), enhancePage)
         && (enhancePage == 0.0 || enhancePage == 1.0);
+    double managePage=0.0;
+    const bool validManagePage=dca::presetState::number(state.getProperty("instanceBassManagePage"),managePage)
+        && (managePage==0.0 || managePage==1.0);
     if (validateAndPrepareState(state, true).failed())
         return;
     if (!validateSequencerTargetState(state)) return;
@@ -3333,6 +3481,7 @@ void RadianceAudioProcessor::setStateInformation(const void* data, int size)
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
     if (validEffectPage) setInstanceEffectPage(static_cast<int>(effectPage));
     if (validEnhancePage) setInstanceKickEnhancePage(enhancePage == 1.0);
+    if (validManagePage) setInstanceBassManagePage(managePage == 1.0);
     stripInstanceProperties(state);
     setSavedParameterState(state);
     parameters.replaceState(state);

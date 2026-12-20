@@ -9,7 +9,7 @@ class Bass
 {
 public:
     // Keep the first five stored choices intact.
-    enum Mode { punch, dynamic, harmonics, resonant, subharmonic, tight, virtualBass, count };
+    enum Mode { punch, dynamic, harmonics, resonant, subharmonic, tight, virtualBass, saturation, octaveUp, synthesis, wavefold, resonantCut, bassDynamics, count };
     using Weights = std::array<float, count>;
     struct Settings
     {
@@ -17,6 +17,8 @@ public:
         float cutCoefficient = 0.0f, cutMix = 0.0f;
         float response = 0.0f, dynamics = 0.0f;
         float harmonic = 0.0f, subBlend = 0.5f, body = 0.0f;
+        float drive = 0.5f, soften = 0.0f;
+        float synthesisG = 0.0f;
     };
     void reset() noexcept { states = {}; }
     void prepare(double sampleRate) noexcept
@@ -132,6 +134,69 @@ public:
         float result = w[punch] * punchSignal + w[dynamic] * dynamicSignal
             + w[harmonics] * harmonicSignal + w[resonant] * resonance
             + w[subharmonic] * subSignal + w[tight] * tightSignal + w[virtualBass] * virtualSignal;
+        // New modes operate on the complementary low-band component.
+        // Output is a correction, so the unprocessed upper band remains intact.
+        // The legacy seven modes are untouched when their weights are exclusive.
+        if (w[saturation] > 0.0f || w[octaveUp] > 0.0f || w[synthesis] > 0.0f || w[wavefold] > 0.0f)
+        {
+            const float drive = std::clamp(c.drive, 0.0f, 1.0f);
+            const float soften = std::clamp(c.soften, 0.0f, 1.0f);
+            float correction = 0.0f;
+            if (w[saturation] > 0.0f)
+            {
+                const float driven = low * (1.0f + 9.0f * drive);
+                const float coloured = driven / (1.0f + std::abs(driven));
+                correction += w[saturation] * drive * (coloured - low);
+            }
+            if (w[octaveUp] > 0.0f)
+            {
+                const float quad = low * low / std::max(0.00001f, s.peak);
+                if (!s.octaveActive) s.octaveDc = quad;
+                s.octaveDc += dc * (quad - s.octaveDc);
+                correction += w[octaveUp] * drive * (2.0f * (quad - s.octaveDc) - low);
+            }
+            s.octaveActive = w[octaveUp] > 0.0f;
+            if (w[synthesis] > 0.0f)
+            {
+                // An input-following sine at FREQ, not pitch tracking. Frequency
+                // is derived from the smoothed TPT tuning to avoid discontinuities.
+                const float envelopeTarget = std::min(magnitude, 1.0f);
+                const float attack = fast * (1.0f - 0.8f * soften);
+                const float release = c.response * (1.0f - 0.65f * soften);
+                s.synthEnvelope += (envelopeTarget > s.synthEnvelope ? attack : release)
+                    * (envelopeTarget - s.synthEnvelope);
+                s.synthPhase += 2.0f * std::atan(c.synthesisG > 0.0f ? c.synthesisG : g);
+                if (s.synthPhase >= 6.28318530718f) s.synthPhase -= 6.28318530718f;
+                correction += w[synthesis] * drive * 2.5f * s.synthEnvelope * std::sin(s.synthPhase);
+            }
+            else { s.synthPhase = 0.0f; s.synthEnvelope = 0.0f; }
+            if (w[wavefold] > 0.0f)
+            {
+                const float driven = low * (1.0f + 16.0f * drive);
+                const float wrapped = std::fmod(driven + 1.0f, 4.0f);
+                const float positive = wrapped < 0.0f ? wrapped + 4.0f : wrapped;
+                const float folded = 1.0f - std::abs(positive - 2.0f);
+                correction += w[wavefold] * drive * (folded - low);
+            }
+            // Only the correction is softened. The dry upper band is unchanged.
+            const float sg = std::min(1.0f, 6.0f * g);
+            const float sc = sg / (1.0f + sg);
+            const float sv = sc * (correction - s.colourLow);
+            const float sl = s.colourLow + sv;
+            s.colourLow = sl + sv;
+            result += correction + soften * (sl - correction);
+        }
+        else
+        {
+            s.octaveActive = false;
+            s.synthPhase = s.synthEnvelope = s.colourLow = 0.0f;
+        }
+        // High-pass output of the existing state-variable split. SHAPE
+        // raises the Q; AMOUNT blends the resulting low-frequency cut.
+        if (w[resonantCut] > 0.0f)
+            result += w[resonantCut] * (-low - damping * band);
+        // Bass Dynamics is implemented by the separate stereo-linked
+        // low-band manager, after the selected enhancement correction.
         if (c.dynamics != 0.0f)
         {
             const float contrast = std::clamp((s.fast - s.slow) / (s.fast + s.slow + 0.00001f), -1.0f, 1.0f);
@@ -161,9 +226,106 @@ private:
         float ic1 = 0, ic2 = 0, fast = 0, slow = 0, evenDc = 0, peak = 0;
         float sub = 0, subDc = 0, elapsed = 0, previousPeriod = 0, polarity = 1;
         float quadDc = 0, virtualLow = 0, cutLow = 0;
-        bool crossingArmed = false, validPeriod = false, virtualActive = false;
+        float octaveDc = 0, synthPhase = 0, synthEnvelope = 0, colourLow = 0;
+        bool crossingArmed = false, validPeriod = false, virtualActive = false, octaveActive = false;
     };
     std::array<State, 2> states {};
     float rate = 44100, fast = 0, slow = 0, dc = 0, subSmooth = 0, peakRelease = 0;
 };
+
+// Independent bass-band management. Every operation is a correction to
+// the original signal; all neutral settings return immediately and exactly.
+class BassManagement
+{
+public:
+    struct Settings
+    {
+        float crossoverG=0.0f, response=0.0f, compression=0.0f, punch=0.0f;
+        float shelf=0.0f, clarity=0.0f, mono=0.0f, rumble=0.0f, solo=0.0f, mid=0.0f;
+    };
+    void prepare(double sr) noexcept
+    {
+        rate=static_cast<float>(std::max(1.0,sr));
+        rumbleG=tuning(30.0f,sr);
+        attack=-std::expm1(-1.0f/(0.005f*rate));
+        reset();
+    }
+    void reset() noexcept { channel={}; fastEnv=slowEnv=sideState=0.0f; gain=1.0f; running=false; }
+    static float tuning(float hz,double sr) noexcept
+    {
+        return static_cast<float>(std::tan(3.141592653589793 *
+            std::min(static_cast<double>(std::clamp(hz,1.0f,400.0f)),sr*0.2)/std::max(1.0,sr)));
+    }
+    void process(float& l,float& r,bool stereo,const Settings& c) noexcept
+    {
+        if (c.compression==0.0f && c.punch==0.0f && c.shelf==0.0f && c.clarity==0.0f
+            && c.mono==0.0f && c.rumble==0.0f && c.solo==0.0f)
+        {
+            if(running) reset();
+            return;
+        }
+        running=true;
+        const float g=c.crossoverG;
+        const float p=g/(1.0f+g);
+        const float upperG=std::min(1.0f,3.0f*g), upperP=upperG/(1.0f+upperG);
+        const float lowL=split(l,channel[0],p);
+        const float lowR=stereo?split(r,channel[1],p):lowL;
+        const float peak=std::max(std::abs(lowL),std::abs(lowR));
+        fastEnv += (peak>fastEnv?attack:c.response)*(peak-fastEnv);
+        slowEnv += c.response*(peak-slowEnv);
+        const float threshold=0.24f-0.17f*c.compression;
+        const float over=std::max(0.0f,fastEnv/threshold-1.0f);
+        const float target=(1.0f+0.22f*c.compression)/(1.0f+1.8f*c.compression*over);
+        gain += (target<gain?attack:c.response)*(target-gain);
+        const float onset=std::clamp((fastEnv-slowEnv)/(fastEnv+slowEnv+0.00001f),0.0f,1.0f);
+        const float dynamics=(c.compression>0.0f?gain-1.0f:0.0f)+c.punch*onset*1.5f;
+        // Tone and compression corrections can be centred without
+        // changing the original side signal.
+        const auto correction=[&](float input,float low,Channel& s) noexcept
+        {
+            const float lowMid=lowpass(lowpass(input,s.upper1,upperP),s.upper2,upperP)-low;
+            return low*(dynamics+c.shelf)-c.clarity*0.85f*lowMid;
+        };
+        float dl=correction(l,lowL,channel[0]);
+        float dr=stereo?correction(r,lowR,channel[1]):dl;
+        if(stereo && c.mid>0.0f)
+        {
+            const float mid=0.5f*(dl+dr);
+            dl+=c.mid*(mid-dl); dr+=c.mid*(mid-dr);
+        }
+        l+=dl;
+        if(stereo) r+=dr;
+        // A complementary first-order side high-pass centres the low
+        // end without changing the mid or the high frequencies.
+        if(stereo)
+        {
+            const float sideLow=lowpass(0.5f*(l-r),sideState,p)*c.mono;
+            l-=sideLow; r+=sideLow;
+        }
+        const float rp=rumbleG/(1.0f+rumbleG);
+        const auto audition=[&](float y,Channel& s) noexcept
+        {
+            const float soloLow=lowpass(lowpass(y,s.solo1,p),s.solo2,p);
+            y+=c.solo*(soloLow-y);
+            const float high1=y-lowpass(y,s.rumble1,rp);
+            const float high2=high1-lowpass(high1,s.rumble2,rp);
+            return y+c.rumble*(high2-y);
+        };
+        l=audition(l,channel[0]);
+        if(stereo) r=audition(r,channel[1]);
+    }
+private:
+    struct Channel { float low1=0,low2=0,upper1=0,upper2=0,solo1=0,solo2=0,rumble1=0,rumble2=0; };
+    static float lowpass(float x,float& state,float p) noexcept
+    {
+        const float v=p*(x-state), y=state+v;
+        state=y+v; return y;
+    }
+    static float split(float x,Channel& s,float p) noexcept
+    { return lowpass(lowpass(x,s.low1,p),s.low2,p); }
+    std::array<Channel,2> channel{};
+    float rate=44100.0f, rumbleG=0.0f, attack=0.0f, fastEnv=0.0f, slowEnv=0.0f, gain=1.0f, sideState=0.0f;
+    bool running=false;
+};
+
 }

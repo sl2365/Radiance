@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 143> targets
+inline constexpr std::array<TargetInfo, 152> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -213,7 +213,16 @@ inline constexpr std::array<TargetInfo, 143> targets
     { "maximizeLink", "Maximize Link" },
     { "maximizeTarget", "Maximize Target" },
     { "maximizeTransientProtect", "Maximize Transient Protection" },
-    { "maximizeBassProtect", "Maximize Bass Protection" }
+    { "maximizeBassProtect", "Maximize Bass Protection" },
+    { "bassDrive", "Bass Drive" },
+    { "bassSoften", "Bass Softening" },
+    { "bassMix", "Bass Mix" },
+    { "bassCross", "Bass Crossover" },
+    { "bassComp", "Bass Compression" },
+    { "bassShelf", "Bass Shelf" },
+    { "bassClarity", "Bass Clarity" },
+    { "stereoDelay", "Stereo Delay" },
+    { "stereoLowWidth", "Stereo Low Width" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -347,6 +356,15 @@ inline constexpr int maximizeLinkTargetChoice = 140;
 inline constexpr int maximizeTargetTargetChoice = 141;
 inline constexpr int maximizeTransientProtectTargetChoice = 142;
 inline constexpr int maximizeBassProtectTargetChoice = 143;
+inline constexpr int bassDriveTargetChoice = 144;
+inline constexpr int bassSoftenTargetChoice = 145;
+inline constexpr int bassMixTargetChoice = 146;
+inline constexpr int bassCrossTargetChoice = 147;
+inline constexpr int bassCompTargetChoice = 148;
+inline constexpr int bassShelfTargetChoice = 149;
+inline constexpr int bassClarityTargetChoice = 150;
+inline constexpr int stereoDelayTargetChoice = 151;
+inline constexpr int stereoLowWidthTargetChoice = 152;
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {
