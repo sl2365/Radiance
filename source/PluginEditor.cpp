@@ -4525,6 +4525,45 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         content.addAndMakeVisible(label);
     };
 
+    const auto configureQualityRadios = [this](juce::Label& heading,
+        std::array<juce::ToggleButton, 3>& radios,
+        std::unique_ptr<juce::ParameterAttachment>& attachment,
+        const char* parameterId, const juce::String& tooltip)
+    {
+        dca::compactRadio::configureHeading(heading);
+        heading.setText("OS", juce::dontSendNotification);
+        heading.setName("Oversampling");
+        heading.setTooltip(tooltip);
+        heading.setInterceptsMouseClicks(true, false);
+        content.addAndMakeVisible(heading);
+        auto* group = &radios;
+        auto select = [group](float value)
+        {
+            for (std::size_t i = 0; i < group->size(); ++i)
+                (*group)[i].setToggleState(static_cast<int>(i) == juce::roundToInt(value),
+                                           juce::dontSendNotification);
+        };
+        attachment = std::make_unique<juce::ParameterAttachment>(
+            *processor.parameters.getParameter(parameterId), select, nullptr);
+        const std::array<const char*, 3> captions { "Off", "2x", "4x" };
+        for (std::size_t i = 0; i < radios.size(); ++i)
+        {
+            auto& radio = radios[i];
+            dca::compactRadio::configure(radio);
+            radio.setButtonText(captions[i]);
+            radio.setName("Oversampling");
+            radio.setTooltip(juce::String(captions[i]) + ": " + tooltip);
+            radio.setClickingTogglesState(false);
+            radio.onClick = [binding = attachment.get(), select, i]
+            {
+                binding->setValueAsCompleteGesture(static_cast<float>(i));
+                select(static_cast<float>(i));
+            };
+            content.addAndMakeVisible(radio);
+        }
+        attachment->sendInitialUpdate();
+    };
+
     dca::addSortedChoices(exciteModeBox, { "Balanced", "Even", "Odd", "Adaptive", "Silk", "Selective" });
     configureCombo(exciteModeBox, exciteModeLabel, "MODE",
         "Selects classic, adaptive, Silk or independent frequency-selective harmonic generation.");
@@ -4533,6 +4572,12 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     exciteModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
         *processor.parameters.getParameter("exciteMode"), exciteModeBox);
     exciteModeBox.onChange = [this] { updateEngineControlVisibility(); };
+    dca::addSortedChoices(exciteOversamplingBox, { "Off", "2x", "4x" });
+    configureCombo(exciteOversamplingBox, exciteOversamplingLabel, "Oversampling",
+        "Runs harmonic generation at 2x or 4x; reduces aliasing in the added signal without delaying dry audio.");
+    exciteOversamplingLabel.setText("OS", juce::dontSendNotification);
+    exciteOversamplingAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+        *processor.parameters.getParameter("exciteOversampling"), exciteOversamplingBox);
     exciteSpectrum = std::make_unique<ExciteSpectrumView>(processor);
     content.addAndMakeVisible(*exciteSpectrum);
 
@@ -4544,6 +4589,12 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     bassModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
         *processor.parameters.getParameter("bassMode"), bassModeBox);
     bassModeBox.onChange = [this] { updateEngineControlVisibility(); };
+    dca::addSortedChoices(bassOversamplingBox, { "Off", "2x", "4x" });
+    configureCombo(bassOversamplingBox, bassOversamplingLabel, "Oversampling",
+        "Reduces aliasing in Harmonics, Virtual Bass, Saturation, Octave Up and Wavefold. Other modes remain at the host sample rate.");
+    bassOversamplingLabel.setText("OS", juce::dontSendNotification);
+    bassOversamplingAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+        *processor.parameters.getParameter("bassOversampling"), bassOversamplingBox);
     bassSpectrum = std::make_unique<BassSpectrumView>(processor);
     content.addAndMakeVisible(*bassSpectrum);
 
@@ -4555,6 +4606,9 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     airModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
         *processor.parameters.getParameter("airMode"), airModeBox);
     airModeBox.onChange = [this] { updateEngineControlVisibility(); };
+    configureQualityRadios(airOversamplingLabel, airOversamplingRadios, airOversamplingAttachment,
+        "airOversampling",
+        "Reduces aliasing in Harmonic Air's generated harmonics; shelf, dynamics and dry audio remain at the host rate.");
     airSpectrum = std::make_unique<AirSpectrumView>(processor);
     content.addAndMakeVisible(*airSpectrum);
 
@@ -4566,6 +4620,9 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     warmthModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
         *processor.parameters.getParameter("warmthMode"), warmthModeBox);
     warmthModeBox.onChange = [this] { updateEngineControlVisibility(); };
+    configureQualityRadios(warmthOversamplingLabel, warmthOversamplingRadios, warmthOversamplingAttachment,
+        "warmthOversampling",
+        "Reduces aliasing from WARMTH's nonlinear curves in every mode; tonal filters and dry audio remain at the host rate.");
     warmthSpectrum = std::make_unique<WarmthSpectrumView>(processor);
     content.addAndMakeVisible(*warmthSpectrum);
 
@@ -4577,6 +4634,8 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
     presenceModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
         *processor.parameters.getParameter("presenceMode"), presenceModeBox);
     presenceModeBox.onChange = [this] { updateEngineControlVisibility(); };
+    configureQualityRadios(presenceOversamplingLabel, presenceOversamplingRadios, presenceOversamplingAttachment,
+        "presenceOversampling", "Reduces aliasing in Edge's generated harmonics; direct lift and dynamics remain at the host rate.");
     presenceSpectrum = std::make_unique<PresenceSpectrumView>(processor);
     content.addAndMakeVisible(*presenceSpectrum);
 
@@ -4745,6 +4804,8 @@ RadianceAudioProcessorEditor::RadianceAudioProcessorEditor(RadianceAudioProcesso
         updateDisplayActivity();
     };
     content.addAndMakeVisible(kickFindButton);
+    configureQualityRadios(kickOversamplingLabel, kickOversamplingRadios, kickOversamplingAttachment,
+        "kickOversampling", "Reduces aliasing in HEAT and CLIP; Shape, DEPTH, EQ and dynamics remain at the host rate.");
     kickPageRail.setInterceptsMouseClicks(false, false);
     content.addAndMakeVisible(kickPageRail);
     for (std::size_t i = 0; i < kickPageRadios.size(); ++i)
@@ -5208,7 +5269,9 @@ RadianceAudioProcessorEditor::Dial* RadianceAudioProcessorEditor::addDial(
     dial->help = description;
     dial->parameterId = attachToParameter ? juce::String(id)
                                           : juce::String();
-    if (auto* parameter = attachToParameter ? processor.parameters.getParameter(id) : nullptr)
+    dial->sequencerChoice = radiancefx::sequencer::targetChoiceForParameter(dial->parameterId);
+    dial->animationParameter = attachToParameter ? processor.parameters.getParameter(id) : nullptr;
+    if (auto* parameter = dial->animationParameter)
         dial->helpTitle = dialHelpTitle(id, caption, parameter->getName(64));
     else
         dial->helpTitle = caption;
@@ -5514,11 +5577,12 @@ void RadianceAudioProcessorEditor::updateSequencerTargetHighlights()
     if (sequencerPanel == nullptr)
         return;
 
+    const auto owners = processor.sequencerTargetOwners();
     for (const auto& dial : dials)
     {
-        const auto parameterId = dial->label.parameterIdProvider != nullptr
-            ? dial->label.parameterIdProvider() : juce::String();
-        const int bank = processor.assignedSequencerBank(radiancefx::sequencer::targetChoiceForParameter(parameterId));
+        const int choice = dial->sequencerChoice;
+        const int bank = dial->label.parameterIdProvider != nullptr && radiancefx::sequencer::TargetLayout::validChoice(choice)
+            ? owners[static_cast<std::size_t>(choice)].bank : -1;
         dial->label.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
     }
     sequencerPanel->updateTargetHighlights();
@@ -5528,15 +5592,16 @@ void RadianceAudioProcessorEditor::updateAnimatedParameterDisplays()
 {
     const bool animate = sequencerPanel != nullptr
                       && sequencerPanel->getAnimate();
+    const auto owners = animate ? processor.sequencerTargetOwners() : radiancefx::sequencer::TargetLayout::Owners {};
     for (const auto& dial : dials)
     {
-        const auto parameterId = dial->label.parameterIdProvider != nullptr
-            ? dial->label.parameterIdProvider() : juce::String();
-        auto value = animate && parameterId.isNotEmpty()
-            ? processor.getSequencerAnimatedNormalised(parameterId)
-            : std::nullopt;
+        const int choice = dial->sequencerChoice;
+        const bool assigned = animate && dial->label.parameterIdProvider != nullptr
+            && radiancefx::sequencer::TargetLayout::validChoice(choice)
+            && owners[static_cast<std::size_t>(choice)].assigned();
+        auto value = assigned ? processor.getSequencerAnimatedNormalised(choice, true) : std::nullopt;
         if (value.has_value())
-            if (auto* parameter = processor.parameters.getParameter(parameterId))
+            if (auto* parameter = dial->animationParameter)
                 value = static_cast<float>(dial->slider.valueToProportionOfLength(
                     parameter->convertFrom0to1(*value)));
         auto& sliderProperties = dial->slider.getProperties();
@@ -5650,6 +5715,8 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     }
     warmthModeBox.setVisible(warmthVisible);
     warmthModeLabel.setVisible(warmthVisible);
+    for (auto& radio : warmthOversamplingRadios) radio.setVisible(warmthVisible);
+    warmthOversamplingLabel.setVisible(warmthVisible);
     for (auto* dial : { presenceAmountDial, presenceFrequencyDial, presenceShapeDial, presenceToneDial, presenceDynamicsDial, presenceResponseDial })
         if (dial != nullptr) { dial->label.setVisible(presenceVisible); dial->slider.setVisible(presenceVisible); }
     const int presenceMode = juce::jmax(1, presenceModeBox.getSelectedId()) - 1;
@@ -5668,6 +5735,9 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     }
     presenceModeBox.setVisible(presenceVisible);
     presenceModeLabel.setVisible(presenceVisible);
+    const bool presenceQualityVisible = presenceVisible && radiancefx::harmonic::PresenceQuality::supportsMode(presenceMode);
+    presenceOversamplingLabel.setVisible(presenceQualityVisible);
+    for (auto& radio : presenceOversamplingRadios) radio.setVisible(presenceQualityVisible);
     for (auto* dial : { spectralAmountDial, spectralResponseDial, spectralTiltDial, spectralFocusDial, spectralWidthDial, spectralRangeDial, spectralBoostFloorDial })
         if (dial != nullptr) { dial->label.setVisible(spectralVisible); dial->slider.setVisible(spectralVisible); }
     const int spectralMode = juce::jmax(1, spectralModeBox.getSelectedId()) - 1;
@@ -5771,6 +5841,8 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
         showKickDial(dial, kickVisible && !kickEnhancePage);
     for (auto* dial : { kickPressureDial, kickCompDial, kickPunchDial, kickClipDial, kickWidthDial, kickMixDial })
         showKickDial(dial, kickVisible && kickEnhancePage);
+    kickOversamplingLabel.setVisible(kickVisible);
+    for (auto& radio : kickOversamplingRadios) radio.setVisible(kickVisible);
     kickPageRail.setVisible(kickVisible);
     for (std::size_t i = 0; i < kickPageRadios.size(); ++i)
     {
@@ -5842,10 +5914,19 @@ void RadianceAudioProcessorEditor::updateEngineControlVisibility()
     }
     airModeBox.setVisible(airVisible);
     airModeLabel.setVisible(airVisible);
+    const bool airQualityVisible = airVisible && radiancefx::harmonic::AirQuality::supportsMode(airMode);
+    airOversamplingLabel.setVisible(airQualityVisible);
+    for (auto& radio : airOversamplingRadios) radio.setVisible(airQualityVisible);
     exciteModeBox.setVisible(exciteVisible);
     exciteModeLabel.setVisible(exciteVisible);
+    exciteOversamplingBox.setVisible(exciteVisible);
+    exciteOversamplingLabel.setVisible(exciteVisible);
     bassModeBox.setVisible(bassVisible);
     bassModeLabel.setVisible(bassVisible);
+    bassOversamplingBox.setVisible(bassVisible);
+    bassOversamplingLabel.setVisible(bassVisible);
+    bassOversamplingBox.setEnabled(radiancefx::harmonic::BassQuality::supportsMode(bassMode));
+    bassOversamplingLabel.setEnabled(bassOversamplingBox.isEnabled());
     updateDisplayActivity();
 }
 
@@ -7924,10 +8005,11 @@ void RadianceAudioProcessorEditor::resized()
                                labelY + 13, valueWindowWidth, 57);
     };
 
-    const auto placeMode = [](juce::Label& label, SteppedComboBox& box, int x, int labelY, int width)
+    constexpr int fxDropdownHeight = 20;
+    const auto placeMode = [fxDropdownHeight](juce::Label& label, SteppedComboBox& box, int x, int labelY, int width)
     {
         label.setBounds(x, labelY, width, 13);
-        box.setBounds(x, labelY + 19, width, 26);
+        box.setBounds(x, labelY + 13, width, fxDropdownHeight);
     };
 
     // Template MIX/OUT positions are retained.
@@ -7976,11 +8058,11 @@ void RadianceAudioProcessorEditor::resized()
     // eight-pixel right inset; do not move the rotary grid to make room.
     constexpr int compactMenuX = 738;
     constexpr int compactMenuWidth = 90;
-    const auto placeCompactMenu = [compactMenuX, compactMenuWidth](
+    const auto placeCompactMenu = [compactMenuX, compactMenuWidth, fxDropdownHeight](
         juce::Label& label, SteppedComboBox& box, int labelY, int boxY)
     {
         label.setBounds(compactMenuX, labelY, compactMenuWidth, 13);
-        box.setBounds(compactMenuX, boxY, compactMenuWidth, 20);
+        box.setBounds(compactMenuX, boxY, compactMenuWidth, fxDropdownHeight);
     };
     const auto placeCompactFx = [compactFirstCentre, compactPitch, compactValueWidth](
         Dial* dial, int column, int row)
@@ -8005,6 +8087,7 @@ void RadianceAudioProcessorEditor::resized()
     placeCompactFx(exciteToneDial, 3, 1);
     placeCompactFx(exciteDynamicsDial, 4, 1);
     placeCompactMenu(exciteModeLabel, exciteModeBox, 76, 89);
+    placeCompactMenu(exciteOversamplingLabel, exciteOversamplingBox, 111, 124);
     if (bassSpectrum != nullptr) bassSpectrum->setBounds(standardFxDisplayBounds);
     // Compact six-column BASS grid. The upper row and MIX/COMP remain
     // accessible on both pages; only the contextual lower controls change.
@@ -8031,7 +8114,11 @@ void RadianceAudioProcessorEditor::resized()
     placeBass(bassClarityDial, 2, 1);
     placeBass(bassMixDial, 4, 1);
     placeBass(bassCompDial, 5, 1);
-    placeMode(bassModeLabel, bassModeBox, 714, 76, 114);
+    // Match the compact selector height and preserve the existing BASS width/inset.
+    bassModeLabel.setBounds(714, 76, 114, 13);
+    bassModeBox.setBounds(714, 89, 114, fxDropdownHeight);
+    bassOversamplingLabel.setBounds(714, 111, 114, 13);
+    bassOversamplingBox.setBounds(714, 124, 114, fxDropdownHeight);
     bassPageLabel.setBounds(464,141,85,13);
     for(std::size_t i=0;i<bassPageRadios.size();++i)
         bassPageRadios[i].setBounds(456,174+static_cast<int>(i)*18,17,18);
@@ -8047,7 +8134,16 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(airResponseDial, 630, 150);
     placeDial(airHarmonicDial, 710, 150);
     placeDial(airGuardDial, 710, 150);
-    placeMode(airModeLabel, airModeBox, 704, 74, 122);
+    // Shared OS rail, right of the last large rotary. No grid changes.
+    const auto placeQualityRadios = [](juce::Label& heading, std::array<juce::ToggleButton, 3>& radios)
+    {
+        heading.setBounds(788, 150, 38, 13);
+        for (std::size_t i = 0; i < radios.size(); ++i)
+            radios[i].setBounds(784, 163 + static_cast<int>(i) * 17, 42, 17);
+    };
+    airModeLabel.setBounds(704, 74, 122, 13);
+    airModeBox.setBounds(704, 87, 122, fxDropdownHeight);
+    placeQualityRadios(airOversamplingLabel, airOversamplingRadios);
     if (warmthSpectrum != nullptr) warmthSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(warmthAmountDial, 470, 74);
     placeDial(warmthFrequencyDial, 550, 74);
@@ -8058,7 +8154,10 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(warmthCompDial, 710, 150);
     placeDial(warmthBiasDial, 710, 150);
     placeDial(warmthBodyDial, 710, 150);
-    placeMode(warmthModeLabel, warmthModeBox, 704, 74, 122);
+    // Match AIR’s radio rail and mode selector.
+    warmthModeLabel.setBounds(704, 74, 122, 13);
+    warmthModeBox.setBounds(704, 87, 122, fxDropdownHeight);
+    placeQualityRadios(warmthOversamplingLabel, warmthOversamplingRadios);
     if (presenceSpectrum != nullptr) presenceSpectrum->setBounds(standardFxDisplayBounds);
     placeDial(presenceAmountDial, 470, 74);
     placeDial(presenceFrequencyDial, 550, 74);
@@ -8071,6 +8170,7 @@ void RadianceAudioProcessorEditor::resized()
     placeDial(presenceGuardDial, 710, 150);
     placeDial(presenceHarmonicDial, 710, 150);
     placeMode(presenceModeLabel, presenceModeBox, 704, 74, 122);
+    placeQualityRadios(presenceOversamplingLabel, presenceOversamplingRadios);
     if (spectralSpectrum != nullptr) spectralSpectrum->setBounds(standardFxDisplayBounds);
     placeCompactFx(spectralAmountDial, 0, 0);
     placeCompactFx(spectralResponseDial, 1, 0);
@@ -8183,11 +8283,11 @@ void RadianceAudioProcessorEditor::resized()
     constexpr int maxQualityWidth = 2 * maxToggleWidth + maxToggleGap;
     constexpr int maxQualityY = 154;
     maximizeLookLabel.setBounds(maxMenuX, maxQualityY, maxMenuWidth, 13);
-    maximizeLookBox.setBounds(maxMenuX, maxQualityY + 13, maxMenuWidth, 20);
+    maximizeLookBox.setBounds(maxMenuX, maxQualityY + 13, maxMenuWidth, fxDropdownHeight);
     maximizeOversamplingLabel.setBounds(maxToggleX, maxQualityY, maxQualityWidth, 13);
-    maximizeOversamplingBox.setBounds(maxToggleX, maxQualityY + 13, maxQualityWidth, 20);
+    maximizeOversamplingBox.setBounds(maxToggleX, maxQualityY + 13, maxQualityWidth, fxDropdownHeight);
     maximizeModeLabel.setBounds(maxMenuX, 188, maxMenuWidth, 13);
-    maximizeModeBox.setBounds(maxMenuX, 201, maxMenuWidth, 20);
+    maximizeModeBox.setBounds(maxMenuX, 201, maxMenuWidth, fxDropdownHeight);
     maximizeTruePeakButton.setBounds(maxToggleX, 198, maxToggleWidth, maxToggleWidth);
     maximizeDeltaButton.setBounds(maxToggleX + maxToggleWidth + maxToggleGap, 198, maxToggleWidth, maxToggleWidth);
     const std::array<Dial*, 6> kickShapeDials { kickFrequencyDial, kickSubDial, kickTailDial,
@@ -8218,6 +8318,10 @@ void RadianceAudioProcessorEditor::resized()
     placeKickRow(kickToneDials, 165);
     placeKickRow(kickEnhanceDials, 165);
     kickPageLabel.setBounds(464 + kickShift, 70, 70, 16);
+    // One compact horizontal quality rail in the free SHAPE heading space.
+    kickOversamplingLabel.setBounds(676, 70, 24, 16);
+    for (std::size_t i = 0; i < kickOversamplingRadios.size(); ++i)
+        kickOversamplingRadios[i].setBounds(700 + static_cast<int>(i) * 42, 70, 42, 16);
     kickToneLabel.setBounds(464 + kickShift, 153, 70, 12);
     // Align to the actual rotary portion, excluding the unchanged value box.
     const auto rotaryCentreY = [](Dial* dial, int fallback)

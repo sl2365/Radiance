@@ -19,6 +19,68 @@ public:
         float comp = 0.5f, bias = 0.0f, body = 0.5f;
     };
 
+    struct ShapeValues
+    {
+        float soft=0.0f, odd=0.0f, even=0.0f, smooth=0.0f;
+    };
+    struct Shaper
+    {
+        float peak=0.0f, evenDc=0.0f;
+        ShapeValues evaluate(float low, float peakDecay, float dcStep,
+                             const Settings& controls, const Weights& weights) noexcept
+        {
+            const float body=std::clamp(low,-4.0f,4.0f);
+            const float magnitude=std::abs(body);
+            peak=std::max(magnitude,peak*peakDecay);
+            const float n=body/std::max(peak,0.00001f);
+            const float square=n*n;
+            const float drive=2.0f*controls.drive-1.0f;
+            ShapeValues v;
+            if(weights[tape]>0.0f)
+            {
+                const float curve=(2.0f+1.2f*drive)*(0.5f+controls.comp);
+                v.soft=body*((4.8f*(1.0f+0.5f*drive))/(1.0f+curve*square)-0.9f);
+            }
+            const bool needsOdd=weights[transformer]>0.0f || weights[console]>0.0f
+                || weights[bloom]>0.0f || (weights[tube]>0.0f && controls.bias<0.0f);
+            v.odd=needsOdd?body*(square-0.75f):0.0f;
+            if(weights[tube]>0.0f || weights[console]>0.0f || weights[bloom]>0.0f)
+            {
+                const float rectified=body*n*(1.0f+0.45f*drive*(1.0f-std::abs(n)));
+                evenDc+=dcStep*(rectified-evenDc);
+                v.even=rectified-evenDc;
+            }
+            else evenDc=0.0f;
+            if(weights[console]>0.0f)
+                v.smooth=body*(2.8f/(1.0f+(1.2f+0.7f*drive)*square)-0.25f);
+            return v;
+        }
+    };
+
+    // The quality correction contains only the nonlinear curve outputs.
+    // Linear body/band lift, detector dynamics and tape darkening stay local.
+    static float nonlinearSum(const ShapeValues& v,const Settings& c,const Weights& w) noexcept
+    {
+        const float drive=2.0f*c.drive-1.0f;
+        const float harmonicDrive=1.0f+0.9f*drive;
+        float delta=0.0f;
+        if(w[tape]>0.0f)delta+=w[tape]*v.soft;
+        if(w[transformer]>0.0f)delta+=w[transformer]*(2.2f*harmonicDrive*v.odd);
+        if(w[tube]>0.0f)
+        {
+            const float oddBias=2.4f*std::max(0.0f,-c.bias)*v.odd;
+            delta+=w[tube]*(3.5f*harmonicDrive*(1.0f+c.bias)*v.even+harmonicDrive*oddBias);
+        }
+        if(w[console]>0.0f)
+        {
+            const float harmonics=harmonicDrive*(2.0f*(1.0f+c.bias)*v.even
+                +2.4f*(1.0f-c.bias)*v.odd);
+            delta+=w[console]*(v.smooth+harmonics);
+        }
+        if(w[bloom]>0.0f)delta+=w[bloom]*(harmonicDrive*(1.35f*v.even+1.1f*v.odd));
+        return delta;
+    }
+
     void prepare(double sampleRate) noexcept
     {
         const double sr = std::max(1.0, sampleRate);
@@ -42,6 +104,13 @@ public:
     float generated(float input, int channel, float g, const Settings& controls,
                     const Weights& weights) noexcept
     {
+        return generatedWithShaper(input,channel,g,controls,weights,
+            [](float,const ShapeValues&) noexcept { return 0.0f; });
+    }
+    template<class Quality>
+    float generatedWithShaper(float input, int channel, float g, const Settings& controls,
+                    const Weights& weights, Quality&& quality) noexcept
+    {
         auto& s = states[static_cast<std::size_t>(std::clamp(channel, 0, 1))];
         // One shared TPT low/band filter. Positive SHAPE focuses the cutoff;
         // negative SHAPE broadens it. Zero reproduces original damping.
@@ -55,9 +124,7 @@ public:
         s.ic2 = 2.0f * low - s.ic2;
         const float body = std::clamp(low, -4.0f, 4.0f);
         const float magnitude = std::abs(body);
-        s.peak = std::max(magnitude, s.peak * peakDecay);
-        const float n = body / std::max(s.peak, 0.00001f);
-        const float square = n * n;
+        const auto shape=s.shaper.evaluate(low,peakDecay,dcStep,controls,weights);
         const float drive = 2.0f * controls.drive - 1.0f;
         const float harmonicDrive = 1.0f + 0.9f * drive;
         s.fast += fastStep * (magnitude - s.fast);
@@ -73,16 +140,13 @@ public:
         {
             // DRIVE changes curve and harmonic density; COMP scales the
             // rational compression knee, rather than applying a dry limiter.
-            const float curve = (2.0f + 1.2f * drive) * (0.5f + controls.comp);
-            const float soft = body * ((4.8f * (1.0f + 0.5f * drive)) / (1.0f + curve * square) - 0.9f);
+            const float soft = shape.soft;
             const float darkness = 0.35f * (1.0f - controls.tone);
             tapeDarkening = -weights[tape] * darkness * (input - low);
             delta += weights[tape] * soft;
         }
 
-        const bool needsOdd = weights[transformer] > 0.0f || weights[console] > 0.0f
-            || weights[bloom] > 0.0f || (weights[tube] > 0.0f && controls.bias < 0.0f);
-        const float odd = needsOdd ? body * (square - 0.75f) : 0.0f;
+        const float odd = shape.odd;
         if (weights[transformer] > 0.0f)
         {
             // BODY crossfades deep weight and tuned resonance. At 50%
@@ -93,14 +157,7 @@ public:
                 + 2.2f * harmonicDrive * odd);
         }
 
-        float even = 0.0f;
-        if (weights[tube] > 0.0f || weights[console] > 0.0f || weights[bloom] > 0.0f)
-        {
-            const float rectified = body * n * (1.0f + 0.45f * drive * (1.0f - std::abs(n)));
-            s.evenDc += dcStep * (rectified - s.evenDc);
-            even = rectified - s.evenDc;
-        }
-        else s.evenDc = 0.0f;
+        const float even = shape.even;
 
         if (weights[tube] > 0.0f)
         {
@@ -114,7 +171,7 @@ public:
         {
             // Smooth symmetric compression with a controllable even/odd
             // component; no tape-style attenuation of the dry upper band.
-            const float smooth = body * (2.8f / (1.0f + (1.2f + 0.7f * drive) * square) - 0.25f);
+            const float smooth = shape.smooth;
             const float harmonics = harmonicDrive * (2.0f * (1.0f + controls.bias) * even
                 + 2.4f * (1.0f - controls.bias) * odd);
             delta += weights[console] * (smooth + harmonics);
@@ -128,6 +185,8 @@ public:
                 / (1.0f + 3.5f * controls.comp * s.slow);
             delta += weights[bloom] * (lift * body + harmonicDrive * (1.35f * even + 1.1f * odd));
         }
+        const float correction=quality(low,shape);
+        if(correction!=0.0f)delta+=correction;
         if (controls.dynamics != 0.0f)
         {
             const float gain = controls.dynamics >= 0.0f
@@ -152,7 +211,8 @@ public:
 private:
     struct State
     {
-        float ic1 = 0.0f, ic2 = 0.0f, peak = 0.0f, evenDc = 0.0f;
+        float ic1 = 0.0f, ic2 = 0.0f;
+        Shaper shaper;
         float fast = 0.0f, slow = 0.0f, toneLow = 0.0f;
     };
     std::array<State, 2> states {};

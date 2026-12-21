@@ -1,5 +1,47 @@
 # Radiance Changelog
 
+## v1.58.0 — KICK oversampling and uniform dropdowns
+
+- Standardize every FX dropdown to 20 px height, reducing PRESENCE, PHASE and STEREO to the existing slim style without changing widths or knob positions.
+- Add a shared Off/2x/4x radio selector in the KICK SHAPE heading for HEAT and CLIP. Independent preallocated FIR wet branches, smooth quality transitions, no extra host latency, no changes to Shape, DEPTH, EQ or dynamics. Off and neutral processing retain the original behavior. Oversampled CLIP is still peak shaping, not a true-peak ceiling.
+- Schema 42 retains 163 sequencer targets and refreshes the Bass Mint pack with KICK OS Off. Standalone tests and GUI source audits passed; Windows build, visual and listening checks pending.
+
+## v1.57.0 — PRESENCE oversampling and quality radios
+
+- Replace AIR and WARMTH OS dropdowns with themed Off/2x/4x radio selectors in a shared rail beside the final large knob. Hide AIR OS outside Harmonic Air without losing the saved setting. Keep all knob positions and mode menu widths.
+- Add the same selector to PRESENCE Edge only; oversample its level-tracked quadratic generator with shared preallocated residual FIR, preserving base-rate filters, direct lift, dynamics, tone, dry audio and reported latency. Smooth quality changes; unsupported modes use the original processing.
+- Schema 41 retains the 163 sequencer targets; refresh Bass Mint pack with PRESENCE OS Off. Standalone regression and GUI source audits pass; Windows VST3 build and listening checks remain pending.
+
+## v1.56.0 — WARMTH harmonic oversampling
+
+- Add Off/2x/4x quality selection in all five WARMTH modes. Reuse the preallocated minimum-phase residual FIR on the nonlinear curve outputs; preserve base-rate low/band filter, linear body/resonance, envelope dynamics, tape darkening, tone, dry audio and host latency. Rate-correct peak/DC tracking and smooth quality crossfades.
+- Stack OS below MODE within the same selector geometry as AIR. Saved non-automatable choice, schema 40 retaining 163 sequencer targets. Update Bass Mint pack with WARMTH OS Off.
+- Standalone tests verify exact legacy Off output, harmonic retention, alias reduction, channel isolation, silence/reset and mode/quality switching at 32–192 kHz. Existing regression tests and GUI source audits passed; Windows VST3 build/listening verification pending.
+
+## v1.55.0 — AIR harmonic oversampling
+
+- Add Off/2x/4x quality selection in Harmonic Air only, reusing the preallocated minimum-phase FIR resampler on the level-tracked quadratic generator. Keep the existing host-rate source/output filtering, shelf, dynamics, tone, dry audio and host latency unchanged. Warm the original peak tracker and crossfade quality changes. Other modes retain base-rate processing.
+- Stack OS below MODE within the existing AIR selector width and inset; dim it in unsupported modes, retaining its saved choice. Schema 39 keeps all 163 sequencer targets. Update the Bass Mint presets with AIR OS Off.
+- Standalone tests verify exact Off/unsupported modes, exact HARM=0 shelf, harmonic retention, alias reduction, independent channels and switching at 32–192 kHz. Existing DSP regression and GUI source audits passed. Windows VST3 build/listening verification pending.
+
+## v1.54.0 — BASS harmonic oversampling
+
+- Add Off/2x/4x BASS quality selection for Harmonics, Virtual Bass, Saturation, Octave Up and Wavefold. Other modes return to base-rate processing; the original engine stays warm during oversampling for seamless mode changes. The dry signal, independent management section, MID/MONO/MIX and host latency remain unchanged. Reuse the EXCITE minimum-phase FIR residual resampler, with rate-correct BASS coefficients and smooth quality crossfades.
+- Add OS below MODE within the existing BASS selector width and right inset, dimmed in unsupported modes. Save the non-automatable choice; schema 38 retains all 163 sequencer targets. Update the Bass Mint preset pack with OS Off.
+- Standalone tests cover exact Off and unsupported modes, retained processing strength, channel isolation, zero DRIVE, warm tracker handoff, rapid switching and Wavefold alias reduction. Existing regression tests and UI source audits passed; Windows VST3 build and listening tests pending.
+
+## v1.53.0 — EXCITE harmonic oversampling
+
+- Add Off/2x/4x quality selection in all EXCITE modes, with the original generator unchanged when Off. Preallocated minimum-phase FIR interpolation and decimation filter only the generated signal; dry audio and host latency stay unchanged. Crossfade quality changes over approximately 20 ms, and suspend unused paths. Preserve base-rate Selective Nyquist taper.
+- Place OS below MODE in the shared compact menu bounds with full Oversampling tooltip. Add the saved non-automatable parameter, advance schema to 37 (163 sequencer targets unchanged), and update the Bass Mint preset pack with OS Off.
+- Standalone tests verify exact Off output, harmonic retention, alias reduction, channel isolation, zero harmonic output and rapid switching at 32–192 kHz. Windows host build/listening tests pending.
+
+## v1.52.0 — CPU optimisation and baseline profiling
+
+- Add a neutral block render path only when every engine is inactive, no capture, gate, monitor, pending quality path or latency is required, and final controls are settled. Preserve output gain, mix, bypass, sample sanitation and existing ramps.
+- Avoid redundant sequencer modulation lookups when no targets generate frames; clear stale animation markers once on master disable. Cache dial target choices and use a shared ownership snapshot for editor updates.
+- Add standalone exact idle-render/ownership tests and a reproducible representative-mode benchmark for all twelve engines. No parameters, schema, effect algorithms, presets, theme or layout changed. Windows host profiling remains pending.
+
 ## v1.51.1 — Compact dropdown inset
 
 - Move EXCITE and SPECTRAL MODE and TRANSIENT MODE/AUDITION labels and dropdowns exactly 7 design pixels left. Share a fixed right-inset placement helper; the 90 px boxes now finish 8 px inside the middle FX panel. Keep all knob positions, value windows, font sizes, theme, DSP, README and preset schema 36 unchanged. Record the minimum dropdown inset in AGENTS.md.

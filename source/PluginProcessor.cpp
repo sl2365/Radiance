@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "InterfaceStateLogic.h"
 #include "PresetStateCompatibility.h"
+#include "RadianceIdleRender.h"
 #include <cmath>
 #include <algorithm>
 #include <charconv>
@@ -113,7 +114,7 @@ bool isSequencerNudge(const juce::String& id)
 
 bool RadianceAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
-    if (radiancefx::sequencer::isTargetAssignmentId(id) || id == "maximizeLook" || id == "maximizeOversampling" || id == "maximizeTruePeak") return false;
+    if (radiancefx::sequencer::isTargetAssignmentId(id) || id == "maximizeLook" || id == "maximizeOversampling" || id == "maximizeTruePeak" || id == "exciteOversampling" || id == "bassOversampling" || id == "airOversampling" || id == "warmthOversampling" || id == "presenceOversampling" || id == "kickOversampling") return false;
     return radiancefx::sequencer::baseId(id) == "sequencerWaveform" || radiancefx::sequencer::baseId(id) == "sequencerUserSequence"
         || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
 }
@@ -544,6 +545,12 @@ juce::Result RadianceAudioProcessor::validateAndPrepareState(juce::ValueTree& st
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 41) return 163; // Host project migration only.
+            if (schema == 40) return 163; // Host project migration only.
+            if (schema == 39) return 163; // Host project migration only.
+            if (schema == 38) return 163; // Host project migration only.
+            if (schema == 37) return 163; // Host project migration only.
+            if (schema == 36) return 163; // Host project migration only.
             if (schema == 35) return 159; // Host project migration only.
             if (schema == 34) return 154; // Host project migration only.
             if (schema == 33) return 152; // Host project migration only.
@@ -1227,6 +1234,24 @@ RadianceAudioProcessor::createParameterLayout()
         juce::NormalisableRange<float>(-90.0f, -24.0f, 0.0f), -90.0f,
         juce::AudioParameterFloatAttributes().withLabel("dB")));
 
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("exciteOversampling", 1), "Excite Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("bassOversampling", 1), "Bass Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("airOversampling", 1), "Air Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("warmthOversampling", 1), "Warmth Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("presenceOversampling", 1), "Presence Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
+    layout.push_back(std::make_unique<APC>(juce::ParameterID("kickOversampling", 1), "Kick Oversampling",
+        juce::StringArray { "Off", "2x", "4x" }, 0, qualityAttributes));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -1253,6 +1278,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.exciteAmount = bind("exciteAmount");
     raw.exciteFocus = bind("exciteFocus");
     raw.exciteMode = bind("exciteMode");
+    raw.exciteOversampling = bind("exciteOversampling");
     raw.exciteDrive = bind("exciteDrive");
     raw.exciteOrder = bind("exciteOrder");
     raw.exciteTone = bind("exciteTone");
@@ -1265,6 +1291,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.bassAmount = bind("bassAmount");
     raw.bassFrequency = bind("bassFrequency");
     raw.bassMode = bind("bassMode");
+    raw.bassOversampling = bind("bassOversampling");
     raw.bassShape = bind("bassShape");
     raw.bassLowCut = bind("bassLowCut");
     raw.bassDynamics = bind("bassDynamics");
@@ -1286,6 +1313,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.airAmount = bind("airAmount");
     raw.airFrequency = bind("airFrequency");
     raw.airMode = bind("airMode");
+    raw.airOversampling = bind("airOversampling");
     raw.airShape = bind("airShape");
     raw.airTone = bind("airTone");
     raw.airDynamics = bind("airDynamics");
@@ -1295,6 +1323,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.warmthAmount = bind("warmthAmount");
     raw.warmthFrequency = bind("warmthFrequency");
     raw.warmthMode = bind("warmthMode");
+    raw.warmthOversampling = bind("warmthOversampling");
     raw.warmthDrive = bind("warmthDrive");
     raw.warmthShape = bind("warmthShape");
     raw.warmthTone = bind("warmthTone");
@@ -1305,6 +1334,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.presenceAmount = bind("presenceAmount");
     raw.presenceFrequency = bind("presenceFrequency");
     raw.presenceMode = bind("presenceMode");
+    raw.presenceOversampling = bind("presenceOversampling");
     raw.presenceShape = bind("presenceShape");
     raw.presenceTone = bind("presenceTone");
     raw.presenceDynamics = bind("presenceDynamics");
@@ -1396,6 +1426,7 @@ void RadianceAudioProcessor::bindParameterPointers()
     raw.kickComp = bind("kickComp");
     raw.kickPunch = bind("kickPunch");
     raw.kickClip = bind("kickClip");
+    raw.kickOversampling = bind("kickOversampling");
     raw.kickWidth = bind("kickWidth");
     raw.kickMix = bind("kickMix");
     raw.drumsPunch = bind("drumsPunch");
@@ -1513,6 +1544,11 @@ int RadianceAudioProcessor::assignedSequencerBank(int targetChoice) const noexce
     return -1;
 }
 
+radiancefx::sequencer::TargetLayout::Owners RadianceAudioProcessor::sequencerTargetOwners() const noexcept
+{
+    return sequencerTargetLayout().owners();
+}
+
 dca::targetOwnership::DropPlan RadianceAudioProcessor::planSequencerTargetDrop(int choice, int bank) const noexcept
 {
     return sequencerTargetLayout().plan(choice, bank);
@@ -1620,8 +1656,12 @@ float RadianceAudioProcessor::applySequencerFrames(int targetChoice, float baseV
 std::optional<float> RadianceAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {
     const int choice = radiancefx::sequencer::targetChoiceForParameter(parameterId);
+    return getSequencerAnimatedNormalised(choice, isSequencerTargetAssigned(choice));
+}
+std::optional<float> RadianceAudioProcessor::getSequencerAnimatedNormalised(int choice, bool assigned) const noexcept
+{
     if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)) return std::nullopt;
+        || !assigned || load(masterSequencerEnabled) < 0.5f) return std::nullopt;
     const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
     if (!std::isfinite(value) || value < 0.0f) return std::nullopt;
     return juce::jlimit(0.0f, 1.0f, value);
@@ -1653,7 +1693,7 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(outputGainValue,
         juce::Decibels::decibelsToGain(load(raw.output)));
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
-    exciter.reset();
+    exciter.prepare(currentSampleRate, juce::roundToInt(load(raw.exciteOversampling)));
     exciteDcPole = radiancefx::Exciter::dcPole(currentSampleRate);
     exciteTonePole = radiancefx::Exciter::colourPole(currentSampleRate);
     lastExciteFocus = load(raw.exciteFocus);
@@ -1675,7 +1715,8 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         static_cast<int>(std::lround(load(raw.exciteMode))));
     for (std::size_t i = 0; i < exciteModeWeights.size(); ++i)
         resetSmoother(exciteModeWeights[i], static_cast<int>(i) == exciteMode ? 1.0f : 0.0f);
-    bass.prepare(currentSampleRate);
+    bass.prepare(currentSampleRate, juce::roundToInt(load(raw.bassOversampling)),
+        juce::roundToInt(load(raw.bassMode)));
     bassManager.prepare(currentSampleRate);
     resetSmoother(bassLevel, load(modulePower[1]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, load(raw.bassAmount) * 0.01f) : 0.0f);
@@ -1708,7 +1749,8 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         static_cast<int>(std::lround(load(raw.bassMode))));
     for (std::size_t i = 0; i < bassModeWeights.size(); ++i)
         resetSmoother(bassModeWeights[i], static_cast<int>(i) == bassMode ? 1.0f : 0.0f);
-    air.prepare(currentSampleRate);
+    air.prepare(currentSampleRate, juce::roundToInt(load(raw.airOversampling)),
+        juce::roundToInt(load(raw.airMode)));
     resetSmoother(airLevel, load(modulePower[2]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, load(raw.airAmount) * 0.01f) : 0.0f);
     resetSmoother(airShape, juce::jlimit(-1.0f, 1.0f, load(raw.airShape) * 0.01f));
@@ -1726,7 +1768,7 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         static_cast<int>(std::lround(load(raw.airMode))));
     for (std::size_t i = 0; i < airModeWeights.size(); ++i)
         resetSmoother(airModeWeights[i], static_cast<int>(i) == airMode ? 1.0f : 0.0f);
-    warmth.prepare(currentSampleRate);
+    warmth.prepare(currentSampleRate, juce::roundToInt(load(raw.warmthOversampling)));
     resetSmoother(warmthLevel, load(modulePower[3]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, load(raw.warmthAmount) * 0.01f) : 0.0f);
     lastWarmthFrequency = load(raw.warmthFrequency);
@@ -1742,7 +1784,8 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         static_cast<int>(std::lround(load(raw.warmthMode))));
     for (std::size_t i = 0; i < warmthModeWeights.size(); ++i)
         resetSmoother(warmthModeWeights[i], static_cast<int>(i) == warmthMode ? 1.0f : 0.0f);
-    presence.prepare(currentSampleRate);
+    presence.prepare(currentSampleRate, juce::roundToInt(load(raw.presenceOversampling)),
+        juce::roundToInt(load(raw.presenceMode)));
     resetSmoother(presenceLevel, load(modulePower[4]) >= 0.5f
         ? juce::jlimit(0.0f, 1.0f, load(raw.presenceAmount) * 0.01f) : 0.0f);
     lastPresenceFrequency = load(raw.presenceFrequency);
@@ -1859,7 +1902,7 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(kickBlend, load(modulePower[10]) >= 0.5f
         && (load(raw.kickSub) != 0.0f || load(raw.kickTail) != 0.0f || load(raw.kickDeboom) != 0.0f
             || load(raw.kickThump) != 0.0f || load(raw.kickClick) != 0.0f) ? 1.0f : 0.0f);
-    kickTone.prepare(currentSampleRate);
+    kickTone.prepare(currentSampleRate, juce::roundToInt(load(raw.kickOversampling)));
     resetSmoother(kickToneFrequency, load(raw.kickFrequency));
     resetSmoother(kickLowCut, load(raw.kickLowCut));
     resetSmoother(kickLow, radiancefx::KickTone::gainDelta(load(raw.kickLow)));
@@ -1870,7 +1913,7 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     resetSmoother(kickToneBlend, load(modulePower[10]) >= 0.5f
         && (load(raw.kickLowCut) != 0.0f || load(raw.kickLow) != 0.0f || load(raw.kickMid) != 0.0f
             || load(raw.kickAir) != 0.0f || load(raw.kickDepth) != 0.0f || load(raw.kickHeat) != 0.0f) ? 1.0f : 0.0f);
-    kickEnhance.prepare(currentSampleRate);
+    kickEnhance.prepare(currentSampleRate, juce::roundToInt(load(raw.kickOversampling)));
     resetSmoother(kickPressure, load(raw.kickPressure) * 0.01f);
     resetSmoother(kickComp, load(raw.kickComp) * 0.01f);
     resetSmoother(kickPunch, load(raw.kickPunch) * 0.01f);
@@ -1945,6 +1988,7 @@ void RadianceAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
         resetSmoother(maximizeModeWeights[i], static_cast<int>(i) == maximizeMode ? 1.0f : 0.0f);
     bankClocks = {};
     previousFrames = {};
+    sequencerAnimationWasEnabled = true; // Clear stale UI values on the first block.
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     sequencerGateEnvelopes.reset();
     maximizeQualityPrepared.store(true,std::memory_order_release);
@@ -2129,11 +2173,13 @@ void RadianceAudioProcessor::processBlock(
     for (int bank = 0; bank < bankCount; ++bank)
         if (!masterEnabled || load(bankPointers(bank).sequencerEnabled) < 0.5f) priorFrames[static_cast<size_t>(bank)] = {};
     // Discard a previous-block modulation sample if its target has moved or been removed.
-    for (int bank = 0; bank < bankCount; ++bank)
-        for (size_t choice = 1; choice < owners.size(); ++choice)
-            if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
-                priorFrames[static_cast<size_t>(bank)][choice] = {};
+    if (masterEnabled)
+        for (int bank = 0; bank < bankCount; ++bank)
+            for (size_t choice = 1; choice < owners.size(); ++choice)
+                if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
+                    priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
+    bool anyModulation = false;
     for (int bank = 0; bank < bankCount; ++bank)
     {
         const auto& bankRaw = bankPointers(bank);
@@ -2299,6 +2345,7 @@ void RadianceAudioProcessor::processBlock(
                 if (phase > 0.0f && phase < 1.0f)
                     value = radiancefx::sequencer::evaluate(steps, radiancefx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+                anyModulation = true;
             }
         // Display every bank at the final sample, like Gate, independently of
         // the block-rate modulation evaluation. Each bank retains its own clock.
@@ -2312,14 +2359,23 @@ void RadianceAudioProcessor::processBlock(
             gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
     }
     previousFrames = frames;
-    for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
+    // A disabled master has no modulation samples; clear the UI exactly
+    // once on the transition (or after preparation), not every idle block.
+    if (masterEnabled || sequencerAnimationWasEnabled)
     {
-        bool assigned = false;
-        for (const auto& frame : frames) assigned = assigned || frame[target].assigned;
-        if (!assigned) sequencerAnimatedNormalised[target - 1].store(-1.0f, std::memory_order_relaxed);
+        for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
+        {
+            bool assigned = false;
+            for (const auto& frame : frames) assigned = assigned || frame[target].assigned;
+            if (!assigned) sequencerAnimatedNormalised[target - 1].store(-1.0f, std::memory_order_relaxed);
+        }
     }
-    const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
-    { return applySequencerFrames(target, load(parameter), frames); };
+    sequencerAnimationWasEnabled = masterEnabled;
+    const auto sequenced = [this, &frames, anyModulation](int target, const std::atomic<float>* parameter)
+    {
+        const float base = load(parameter);
+        return anyModulation ? applySequencerFrames(target, base, frames) : base;
+    };
     mixValue.setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(radiancefx::sequencer::mixTargetChoice,
             raw.mix) * 0.01f));
@@ -2828,6 +2884,7 @@ void RadianceAudioProcessor::processBlock(
     const auto active = [](const LinearSmoother& level)
     { return level.isSmoothing() || level.getCurrentValue() > 0.000001f; };
     const bool exciteActive = active(exciteLevel);
+    exciter.setChoice(juce::roundToInt(load(raw.exciteOversampling)), exciteActive);
     bool captureExcite = exciteDisplayCapture.beginBlock(
         exciteDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(0), currentSampleRate, activeChannels > 1,
         selectedExciteMode == radiancefx::Exciter::selective
@@ -2838,17 +2895,22 @@ void RadianceAudioProcessor::processBlock(
             || active(bassClarity) || active(bassMono) || active(bassSolo) || active(bassRumble);
     };
     const bool bassActive = (active(bassLevel) || bassManagementActive()) && active(bassLocalMix);
+    bass.setChoice(juce::roundToInt(load(raw.bassOversampling)), bassMode,
+        active(bassLevel) && active(bassLocalMix));
     bool captureBass = bassDisplayCapture.beginBlock(
         bassDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(1), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::bassWindowLength(currentSampleRate));
     const bool airActive = active(airLevel);
+    air.setChoice(juce::roundToInt(load(raw.airOversampling)), airMode, airActive);
     bool captureAir = airDisplayCapture.beginBlock(
         airDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(2), currentSampleRate, activeChannels > 1);
     const bool warmthActive = active(warmthLevel);
+    warmth.setChoice(juce::roundToInt(load(raw.warmthOversampling)), warmthActive);
     bool captureWarmth = warmthDisplayCapture.beginBlock(
         warmthDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(3), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::warmthWindowLength(currentSampleRate));
     const bool presenceActive = active(presenceLevel);
+    presence.setChoice(juce::roundToInt(load(raw.presenceOversampling)), presenceMode, presenceActive);
     bool capturePresence = presenceDisplayCapture.beginBlock(
         presenceDisplayEnabled.load(std::memory_order_relaxed) && isModulePowered(4), currentSampleRate, activeChannels > 1,
         radiancefx::excitedisplay::presenceWindowLength(currentSampleRate));
@@ -2890,6 +2952,9 @@ void RadianceAudioProcessor::processBlock(
     const bool kickActive = active(kickBlend);
     const bool kickToneActive = active(kickToneBlend);
     const bool kickEnhanceActive = active(kickEnhanceBlend);
+    const int kickQualityChoice = juce::roundToInt(load(raw.kickOversampling));
+    kickTone.setQuality(kickQualityChoice, kickToneActive);
+    kickEnhance.setQuality(kickQualityChoice, kickEnhanceActive);
     const bool anyKickActive = kickActive || kickToneActive || kickEnhanceActive;
     const bool drumsActive = active(drumsBlend);
     bool captureDrums = drumsDisplayCapture.beginBlock(
@@ -3135,6 +3200,30 @@ void RadianceAudioProcessor::processBlock(
     }
     auto* left = buffer.getWritePointer(0);
     auto* right = activeChannels > 1 ? buffer.getWritePointer(1) : nullptr;
+    // All inactive effect and control ramps above have already been advanced.
+    // Do not skip any active capture, kick finding, gate or gain-matching,
+    // pending/latency-bearing quality path, or changing final control.
+    const bool idleRender = !anyKickActive && !drumsActive && !exciteActive
+        && !bassActive && !airActive && !warmthActive && !presenceActive
+        && !spectralActive && !transientActive && !stereoActive && !phaseActive
+        && !maximizeActive && !gateProcessing && !meterMaximize && !monitorMaximize && !matchMaximize
+        && !maximizeMonitor.fading() && !pendingMaximizePath
+        && (!maximizePath || maximizePath->delay() == 0)
+        && !captureKick && !captureDrums && !captureExcite && !captureBass
+        && !captureAir && !captureWarmth && !capturePresence && !captureSpectral
+        && !captureTransient && !captureStereo && !captureMaximize
+        && !mixValue.isSmoothing() && !outputGainValue.isSmoothing()
+        && !bypassValue.isSmoothing() && !maximizeDelta.isSmoothing()
+        && maximizeDelta.getCurrentValue() == 0.0f;
+    if (idleRender)
+    {
+        const float mix = mixValue.getCurrentValue(), gain = outputGainValue.getCurrentValue();
+        const float bypass = bypassValue.getCurrentValue();
+        radiancefx::idle::renderBlock(left, sampleCount, mix, gain, bypass);
+        if (right != nullptr)
+            radiancefx::idle::renderBlock(right, sampleCount, mix, gain, bypass);
+    }
+    else
     for (int sample = 0; sample < sampleCount; ++sample)
     {
         const float dryL = left[sample];
@@ -3248,9 +3337,11 @@ void RadianceAudioProcessor::processBlock(
                 weights[i] = exciteModeWeights[i].getNextValue();
             if (exciteAmount > 0.000001f)
             {
-                wetL += exciteAmount * exciter.generated(effectInputL, 0, settings, weights);
+                float addedL = 0.0f, addedR = 0.0f;
+                exciter.generated(effectInputL, effectInputR, right != nullptr, settings, weights, addedL, addedR);
+                wetL += exciteAmount * addedL;
                 if (right != nullptr)
-                    wetR += exciteAmount * exciter.generated(effectInputR, 1, settings, weights);
+                    wetR += exciteAmount * addedR;
             }
         }
         // The visible spectrum captures EXCITE's actual added component,
@@ -3280,17 +3371,20 @@ void RadianceAudioProcessor::processBlock(
                 if (right != nullptr && midOnly > 0.0f)
                 {
                     const float mid=0.5f*(bassInputL+bassInputR);
-                    float dl=bass.generated(bassInputL+midOnly*(mid-bassInputL),0,settings,weights);
-                    float dr=bass.generated(bassInputR+midOnly*(mid-bassInputR),1,settings,weights);
+                    float dl=0.0f, dr=0.0f;
+                    bass.generated(bassInputL+midOnly*(mid-bassInputL),
+                        bassInputR+midOnly*(mid-bassInputR), true, settings, weights, dl, dr);
                     const float correction=0.5f*(dl+dr);
                     dl+=midOnly*(correction-dl); dr+=midOnly*(correction-dr);
                     wetL+=bassAmount*dl; wetR+=bassAmount*dr;
                 }
                 else
                 {
-                    wetL += bassAmount * bass.generated(bassInputL, 0, settings, weights);
+                    float dl=0.0f, dr=0.0f;
+                    bass.generated(bassInputL, bassInputR, right != nullptr, settings, weights, dl, dr);
+                    wetL += bassAmount * dl;
                     if (right != nullptr)
-                        wetR += bassAmount * bass.generated(bassInputR, 1, settings, weights);
+                        wetR += bassAmount * dr;
                 }
             }
             const float dynamicStrength=bassAmount*weights[radiancefx::Bass::bassDynamics];
@@ -3331,9 +3425,11 @@ void RadianceAudioProcessor::processBlock(
                 airWeights[i] = airModeWeights[i].getNextValue();
             if (airAmount > 0.000001f)
             {
-                wetL += airAmount * air.generated(airInputL, 0, airTuningAtSample, controls, airWeights);
+                float addedL=0.0f, addedR=0.0f;
+                air.generated(airInputL, airInputR, right != nullptr, airTuningAtSample, controls, airWeights, addedL, addedR);
+                wetL += airAmount * addedL;
                 if (right != nullptr)
-                    wetR += airAmount * air.generated(airInputR, 1, airTuningAtSample, controls, airWeights);
+                    wetR += airAmount * addedR;
             }
         }
         if (captureAir)
@@ -3353,9 +3449,11 @@ void RadianceAudioProcessor::processBlock(
                 weights[i] = warmthModeWeights[i].getNextValue();
             if (warmthAmount > 0.000001f)
             {
-                wetL += warmthAmount * warmth.generated(warmthInputL, 0, tuning, controls, weights);
+                float addedL=0.0f, addedR=0.0f;
+                warmth.generated(warmthInputL, warmthInputR, right != nullptr, tuning, controls, weights, addedL, addedR);
+                wetL += warmthAmount * addedL;
                 if (right != nullptr)
-                    wetR += warmthAmount * warmth.generated(warmthInputR, 1, tuning, controls, weights);
+                    wetR += warmthAmount * addedR;
             }
         }
         if (captureWarmth)
@@ -3379,9 +3477,11 @@ void RadianceAudioProcessor::processBlock(
                 weights[i] = presenceModeWeights[i].getNextValue();
             if (presenceAmount > 0.000001f)
             {
-                wetL += presenceAmount * presence.generated(presenceInputL, 0, tuning, controls, weights);
+                float addedL = 0.0f, addedR = 0.0f;
+                presence.generated(presenceInputL, presenceInputR, right != nullptr, tuning, controls, weights, addedL, addedR);
+                wetL += presenceAmount * addedL;
                 if (right != nullptr)
-                    wetR += presenceAmount * presence.generated(presenceInputR, 1, tuning, controls, weights);
+                    wetR += presenceAmount * addedR;
             }
         }
         if (capturePresence)

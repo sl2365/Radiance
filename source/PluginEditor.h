@@ -212,6 +212,8 @@ private:
         juce::String help;
         juce::String helpTitle;
         juce::String parameterId;
+        int sequencerChoice = 0;
+        juce::RangedAudioParameter* animationParameter = nullptr;
     };
 
     class SequencerPanel;
@@ -362,6 +364,9 @@ private:
     std::array<juce::ToggleButton, 2> kickPageRadios;
     juce::ToggleButton kickFindButton;
     juce::Label kickPageLabel, kickToneLabel, kickNoteLabel;
+    juce::Label kickOversamplingLabel;
+    std::array<juce::ToggleButton, 3> kickOversamplingRadios;
+    std::unique_ptr<juce::ParameterAttachment> kickOversamplingAttachment;
     double kickFindDeadline = 0.0, kickFindLastFrame = -1.0, kickFindCandidateTime = 0.0;
     float kickFindCandidate = 0.0f;
     float kickLastDisplayFrequency = -1.0f;
@@ -435,6 +440,9 @@ private:
     SteppedComboBox warmthModeBox;
     juce::Label warmthModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> warmthModeAttachment;
+    juce::Label warmthOversamplingLabel;
+    std::array<juce::ToggleButton, 3> warmthOversamplingRadios;
+    std::unique_ptr<juce::ParameterAttachment> warmthOversamplingAttachment;
     Dial* presenceAmountDial = nullptr;
     Dial* presenceFrequencyDial = nullptr;
     Dial* presenceShapeDial = nullptr;
@@ -448,6 +456,9 @@ private:
     SteppedComboBox presenceModeBox;
     juce::Label presenceModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> presenceModeAttachment;
+    juce::Label presenceOversamplingLabel;
+    std::array<juce::ToggleButton, 3> presenceOversamplingRadios;
+    std::unique_ptr<juce::ParameterAttachment> presenceOversamplingAttachment;
     Dial* spectralAmountDial = nullptr;
     Dial* spectralResponseDial = nullptr;
     Dial* spectralTiltDial = nullptr;
@@ -583,14 +594,17 @@ private:
     SteppedComboBox airModeBox;
     juce::Label airModeLabel;
     std::unique_ptr<dca::SortedChoiceAttachment> airModeAttachment;
-    SteppedComboBox bassModeBox;
-    juce::Label bassModeLabel;
-    std::unique_ptr<dca::SortedChoiceAttachment> bassModeAttachment;
+    juce::Label airOversamplingLabel;
+    std::array<juce::ToggleButton, 3> airOversamplingRadios;
+    std::unique_ptr<juce::ParameterAttachment> airOversamplingAttachment;
+    SteppedComboBox bassModeBox, bassOversamplingBox;
+    juce::Label bassModeLabel, bassOversamplingLabel;
+    std::unique_ptr<dca::SortedChoiceAttachment> bassModeAttachment, bassOversamplingAttachment;
     void updateEngineControlVisibility();
     void updateDisplayActivity();
-    SteppedComboBox exciteModeBox;
-    juce::Label exciteModeLabel;
-    std::unique_ptr<dca::SortedChoiceAttachment> exciteModeAttachment;
+    SteppedComboBox exciteModeBox, exciteOversamplingBox;
+    juce::Label exciteModeLabel, exciteOversamplingLabel;
+    std::unique_ptr<dca::SortedChoiceAttachment> exciteModeAttachment, exciteOversamplingAttachment;
     Dial* mixDial = nullptr;
     Dial* outputDial = nullptr;
     Dial* themeDial = nullptr;

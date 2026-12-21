@@ -93,10 +93,11 @@ Adds harmonics to improve definition and brightness. Level-adaptive generation k
 | 4TH | Selective: 0–100%; fourth-order harmonic level (default 0%). |
 | TONE | −100% to 100%; darkens or brightens only the added signal. |
 | DYN | −100% to 100%; favours body/decays when negative or attacks when positive. |
+| OS | Off, 2x or 4x; optional oversampling of the generated harmonic signal in every mode. Off retains the original processing. |
 
 **Try:** Silk for smooth brightness, or Odd with higher ORDER for a stronger edge. In Selective, tune FREQ to the source region, adjust WIDTH to isolate it, then raise 2ND, 3RD or 4TH independently. The generated content is added to the unfiltered original; all three harmonic levels at zero give no added signal.
 
-Selective uses level-tracked polynomial excitation. Higher orders are tapered as their nominal centre approaches Nyquist; the nonlinear processing is not oversampled, so broad and multi-tone input can still generate aliasing and intermodulation.
+Selective uses level-tracked polynomial excitation. Higher orders are tapered as their nominal centre approaches Nyquist. OS 2x/4x runs the harmonic generator at a higher sample rate with interpolation and anti-alias filtering. It reduces, but cannot eliminate, aliasing and adds CPU cost. Only generated harmonics pass through causal minimum-phase filters, which may slightly change their timing and colour relative to dry audio; the dry signal and host latency are unchanged. Quality changes crossfade during playback without resetting the audio device. OS is saved with sound/host state, not a sequencer, automation or MIDI Learn target.
 
 *Original-mode settings:* DRIVE 50%; ORDER, TONE and DYN 0%.
 
@@ -133,6 +134,7 @@ Enhances bass weight, attack or perceived low-frequency detail, and can transfor
 | BODY | Resonant / Tight Bass: 0–100%; adds low-end weight. |
 | DRIVE | Saturation / Octave Up / Synthesis / Wavefold: 0–100%; sets the strength of the transformation (default 50%). |
 | SOFT | 0–100%; smooths the added correction and, in Synthesis, slows envelope response (default 0%). |
+| OS | Off, 2x or 4x; optional oversampling for Harmonics, Virtual Bass, Saturation, Octave Up and Wavefold. Other modes automatically use base-rate processing. |
 | MIX | 0–100%; local dry/wet blend of the entire BASS stage (default 100%). |
 | COMP | 0–100%; independent stereo-linked low-band compression in every mode; RESP sets detector/recovery speed. |
 | CROSS | FOLLOW (0) or up to 400 Hz; overrides the working bass-band frequency. In Synthesis, FREQ still sets oscillator pitch. |
@@ -145,7 +147,7 @@ Enhances bass weight, attack or perceived low-frequency detail, and can transfor
 
 The independent management controls operate with AMOUNT at zero and stay active when PROCESS is selected. BASS power and MIX affect the complete stage. The bass-band filters have overlapping, gradual slopes rather than brick-wall separation.
 
-**Try:** Bass Punch on kicks, Tight Bass on muddy loops or Virtual Bass on material intended for small speakers. Try Synthesis on isolated kicks with FREQ tuned to the desired fundamental, Saturation for warmth, or Wavefold for exaggerated colour. Octave Up is waveshaping, not general-purpose pitch shifting. Synthesis follows the input level and uses a fixed oscillator frequency, not note tracking. Enhancement modes retain the dry upper band, but nonlinear corrections may contain upper harmonics and intermodulation. Management controls such as SOLO and RUMBLE may change the complete signal. Saturation and Wavefold are not oversampled. Use OUT trim if needed. The added spectrum can include removed content; it shows magnitude, not sign.
+**Try:** Bass Punch on kicks, Tight Bass on muddy loops or Virtual Bass on material intended for small speakers. Try Synthesis on isolated kicks with FREQ tuned to the desired fundamental, Saturation for warmth, or Wavefold for exaggerated colour. Octave Up is waveshaping, not general-purpose pitch shifting. Synthesis follows the input level and uses a fixed oscillator frequency, not note tracking. Enhancement modes retain the dry upper band, but nonlinear corrections may contain upper harmonics and intermodulation. Management controls such as SOLO and RUMBLE may change the complete signal. OS is off by default and preserves the original processing exactly. In supported modes it processes only the added correction at a higher sample rate, reducing aliasing at increased CPU cost. Minimum-phase filters can slightly change the timing and colour of that correction, but dry audio and host latency remain unchanged. Quality changes crossfade during playback; the original bass tracker stays warm and the independent MANAGE section, MID, MONO and MIX retain their existing behaviour. The saved OS choice is dimmed in unsupported modes and restored when a supported mode is selected. OS is not a sequencer, automation or MIDI Learn target. Use OUT trim if needed. The added spectrum can include removed content; it shows magnitude, not sign.
 
 *Original-mode settings:* SHAPE, DYN, HARM and BODY 0%; LO CUT OFF; RESP 90 ms; SUB 50%; MIX 100%. DRIVE and SOFT are inactive in the original seven modes. COMP, SHELF and CLARITY default to zero, CROSS follows FREQ, and all management switches default to off.
 
@@ -171,6 +173,9 @@ Adds openness and high-frequency detail without necessarily boosting the whole u
 | RESP | 10–250 ms; detector and guard recovery (default 65 ms). |
 | HARM | Harmonic Air: 0–100%; shelf lift versus generated harmonics. |
 | GUARD | Dynamic Brilliance / Sibilance Guard: 0–100%; restrains added sibilance. |
+| OS | Off, 2x or 4x; optional oversampling of the Harmonic Air nonlinear generator. Other modes automatically use base-rate processing. |
+
+OS is Off by default. In Harmonic Air, it oversamples only the level-tracked quadratic generator; the source band, generated-signal filter, shelf, dynamics, tone and dry signal remain at their original rate. Quality changes crossfade during playback without adding host latency. The filters may slightly change the generated harmonics’ phase and level, and oversampling increases CPU cost. The OS radio selector appears to the right of HARM in Harmonic Air only; its saved choice is restored when returning to this mode. OS is not a sequencer, automation or MIDI Learn target.
 
 **Try:** Sibilance Guard on bright vocals. It has inherent protection even at GUARD 0%, but restrains AIR's contribution rather than de-essing the original signal.
 
@@ -199,6 +204,9 @@ Adds low-mid body and analogue-inspired harmonic colour. These modes are not mod
 | COMP | Tape / Bloom: added-signal compression (50% neutral). |
 | BIAS | Console / Tube: even/odd balance (0% neutral; positive favours even). |
 | BODY | Transformer: deep weight versus focused resonance (50% neutral). |
+| OS | Off, 2x or 4x; optional oversampling of nonlinear curves in every WARMTH mode. |
+
+Use the OS radio selector to the right of the mode-specific knob. Off is the default. It oversamples the nonlinear curve outputs while retaining the original low/band filter, linear body and resonance, level detectors, tape darkening, tone and dry path at the host rate. Quality changes crossfade during playback without additional host latency. Oversampling reduces aliasing, may slightly change the generated signal’s phase and level, and increases CPU cost. OS is saved with sound and host state, not a sequencer, automation or MIDI Learn target.
 
 **Try:** Tube for body, Tape for softer high frequencies, or Bloom for smoother sustained sounds. The added spectrum includes any attenuation caused by Tape.
 
@@ -228,6 +236,9 @@ Improves upper-mid definition without having to brighten the entire signal.
 | MASK | Clarity: low-mid masking reduction; 0% keeps the adaptive lift without subtraction. The masking band follows FREQ at about 23% of its centre. |
 | GUARD | Focus: restrains added lift when the centred band is already prominent. |
 | HARM | Edge: direct lift versus second-harmonic enrichment. |
+| OS | Off, 2x or 4x; oversamples the Edge harmonic generator only. |
+
+OS appears to the right of HARM in Edge mode, and is hidden in other modes without losing its saved setting. Off retains the original processing; 2x and 4x reduce aliasing at additional CPU cost. Quality changes crossfade without additional host latency. Source/output filtering, direct presence lift, dynamics and dry signal remain at the host rate. OS is not a sequencer, automation or MIDI Learn target.
 
 **Try:** Clarity for a crowded vocal or Articulation for percussion. Focus is useful when only a narrow frequency region needs attention.
 
@@ -452,7 +463,7 @@ Shapes isolated kick drums and samples before the other enhancement engines. Sha
 | DEPTH | 0–100%; adds an input-driven upper bass harmonic tuned by FREQ for body and translation on smaller speakers, rather than duplicating SUB. |
 | HEAT | 0–100%; rounded, level-compensated saturation for density and harmonic colour. |
 
-**Try:** Use LO CUT conservatively to keep the fundamental intact, adjust LOW/MID/AIR for tonal balance, then add DEPTH or HEAT to taste. HEAT intentionally introduces harmonics; processing is not oversampled. All three tone EQ controls are neutral at 0 dB and the others at OFF or 0%. Tone at neutral preserves the original Shape result exactly.
+**Try:** Use LO CUT conservatively to keep the fundamental intact, adjust LOW/MID/AIR for tonal balance, then add DEPTH or HEAT to taste. HEAT intentionally introduces harmonics; use OS to reduce aliasing. All three tone EQ controls are neutral at 0 dB and the others at OFF or 0%. Tone at neutral preserves the original Shape result exactly.
 
 **Enhance**
 
@@ -465,7 +476,9 @@ Shapes isolated kick drums and samples before the other enhancement engines. Sha
 | WIDTH | −100% to 100%; negative narrows the whole image to mono at −100%, positive widens existing upper-band side energy while protecting low frequencies. Mono input does not acquire artificial stereo. |
 | MIX | 0–100%; blends the entire KICK stage with its input before Shape. Defaults to 100%; 0% is dry, independent of global MIX. |
 
-**Try:** Raise PRESS for band-specific density, COMP for overall consistency, PUNCH to restore attack, and CLIP to round off peaks. Reduce WIDTH for centred kicks or increase it for stereo upper-frequency detail. Blend with the local MIX. CLIP is intentional non-oversampled peak shaping, not a true-peak limiter; subsequent stages and parallel mixing may raise peaks.
+**Try:** Raise PRESS for band-specific density, COMP for overall consistency, PUNCH to restore attack, and CLIP to round off peaks. Reduce WIDTH for centred kicks or increase it for stereo upper-frequency detail. Blend with the local MIX. CLIP is intentional peak shaping, not a true-peak limiter; oversampling filters, subsequent stages and parallel mixing may raise peaks.
+
+**OS:** The Off/2x/4x radio selector beside the SHAPE heading applies to both HEAT and CLIP, regardless of the displayed lower row. Off retains the original sound. Higher quality reduces aliasing in these nonlinear curves at additional CPU cost; the filtered shaped signal may change phase and peak levels. DEPTH, Shape, EQ and dynamics stay at the host rate. Quality changes crossfade with no additional reported latency. OS is saved with presets and host state, not available for automation, sequencing or MIDI Learn.
 
 All eighteen knobs use the compact SQ ATT/REL dimensions, with six controls per row. Shape remains visible while the lower row switches between Tone and Enhance. Both rows process regardless of which is displayed. The input/output spectrum compares the entire locally mixed KICK stage; FIND analyses the input before Shape. All eighteen knobs support sequencer assignment, host automation and MIDI Learn.
 
@@ -594,12 +607,14 @@ To replace the artwork, update `Resources/logo.png` and `Resources/background.pn
 - Change the THEME knob, Hide Bar and colours; open a second instance, load a named theme, recall a sound preset and restart PHI. Both instances should retain the same complete last-used theme, independently of presets and project recall.
 - Confirm displays follow the selected module, stop capturing while hidden and recover correctly after reopening.
 - Test silence, mono/stereo input, quiet/loud material and control sweeps. Check headroom and CPU with all twelve engines enabled.
+- For an isolated DSP cost baseline, compile and run `tests/PerformanceBenchmark.cpp` with optimisation enabled and the `source` include path. It measures representative stereo modes at 48 and 96 kHz, not full VST3/host CPU.
+- When all engines are inactive, settled output controls use a neutral block shortcut only if no capture, monitoring, gate or latency processing is needed.
 
 ### Engine checks
 
 | Engine | Test and expected result |
 | --- | --- |
-| EXCITE | Compare the modes, sweep FOCUS/DRIVE, and isolate each Selective harmonic while adjusting FREQ/WIDTH. Check the added spectrum and neutral AMOUNT or all-zero harmonic levels. |
+| EXCITE | Compare the modes, sweep FOCUS/DRIVE, and isolate each Selective harmonic while adjusting FREQ/WIDTH. Check the added spectrum and neutral AMOUNT or all-zero harmonic levels. Compare OS Off/2x/4x at high ORDER and confirm smooth switching during playback. |
 | BASS | Use tones, single bass notes, drums and complex input. Confirm band selectivity, octave tracking, contextual controls and neutral bypass. |
 | AIR | Audition all five modes; compare upper-band lift, harmonic generation and guard action without cutting dry sibilance. |
 | WARMTH | Check low-mid selectivity, compression, bias and body controls; verify the spectrum measures actual added content. |

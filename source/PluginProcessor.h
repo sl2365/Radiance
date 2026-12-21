@@ -3,11 +3,15 @@
 #include <JuceHeader.h>
 #include "RadianceSequencer.h"
 #include "RadianceExciter.h"
+#include "RadianceExciteQuality.h"
 #include "RadianceExciteSpectrum.h"
 #include "RadianceBass.h"
+#include "RadianceBassQuality.h"
 #include "RadianceAir.h"
+#include "RadianceAirQuality.h"
 #include "RadianceWarmth.h"
-#include "RadiancePresence.h"
+#include "RadianceWarmthQuality.h"
+#include "RadiancePresenceQuality.h"
 #include "RadianceSpectral.h"
 #include "RadianceTransient.h"
 #include "RadianceTransientDisplay.h"
@@ -205,6 +209,8 @@ public:
                  static_cast<int>((snapshot >> 18) & 63u) - 1 };
     }
     int assignedSequencerBank(int targetChoice) const noexcept;
+    radiancefx::sequencer::TargetLayout::Owners sequencerTargetOwners() const noexcept;
+    std::optional<float> getSequencerAnimatedNormalised(int choice, bool assigned) const noexcept;
     dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
     bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
     void randomiseSequencerTargets(int bank);
@@ -252,7 +258,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 36;
+    static constexpr int stateSchemaVersion = 42;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -262,6 +268,7 @@ private:
         std::atomic<float>* exciteAmount = nullptr;
         std::atomic<float>* exciteFocus = nullptr;
         std::atomic<float>* exciteMode = nullptr;
+        std::atomic<float>* exciteOversampling = nullptr;
         std::atomic<float>* exciteDrive = nullptr;
         std::atomic<float>* exciteOrder = nullptr;
         std::atomic<float>* exciteTone = nullptr;
@@ -274,6 +281,7 @@ private:
         std::atomic<float>* bassAmount = nullptr;
         std::atomic<float>* bassFrequency = nullptr;
         std::atomic<float>* bassMode = nullptr;
+        std::atomic<float>* bassOversampling = nullptr;
         std::atomic<float>* bassShape = nullptr;
         std::atomic<float>* bassLowCut = nullptr;
         std::atomic<float>* bassDynamics = nullptr;
@@ -295,6 +303,7 @@ private:
         std::atomic<float>* airAmount = nullptr;
         std::atomic<float>* airFrequency = nullptr;
         std::atomic<float>* airMode = nullptr;
+        std::atomic<float>* airOversampling = nullptr;
         std::atomic<float>* airShape = nullptr;
         std::atomic<float>* airTone = nullptr;
         std::atomic<float>* airDynamics = nullptr;
@@ -304,6 +313,7 @@ private:
         std::atomic<float>* warmthAmount = nullptr;
         std::atomic<float>* warmthFrequency = nullptr;
         std::atomic<float>* warmthMode = nullptr;
+        std::atomic<float>* warmthOversampling = nullptr;
         std::atomic<float>* warmthDrive = nullptr;
         std::atomic<float>* warmthShape = nullptr;
         std::atomic<float>* warmthTone = nullptr;
@@ -314,6 +324,7 @@ private:
         std::atomic<float>* presenceAmount = nullptr;
         std::atomic<float>* presenceFrequency = nullptr;
         std::atomic<float>* presenceMode = nullptr;
+        std::atomic<float>* presenceOversampling = nullptr;
         std::atomic<float>* presenceShape = nullptr;
         std::atomic<float>* presenceTone = nullptr;
         std::atomic<float>* presenceDynamics = nullptr;
@@ -405,6 +416,7 @@ private:
         std::atomic<float>* kickComp = nullptr;
         std::atomic<float>* kickPunch = nullptr;
         std::atomic<float>* kickClip = nullptr;
+        std::atomic<float>* kickOversampling = nullptr;
         std::atomic<float>* kickWidth = nullptr;
         std::atomic<float>* kickMix = nullptr;
         std::atomic<float>* drumsPunch = nullptr;
@@ -470,6 +482,7 @@ private:
     // Four six-bit fields (three banks and Gate); zero denotes no active step.
     std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
     std::array<radiancefx::sequencer::ModulationFrame, radiancefx::sequencer::bankCount> previousFrames {};
+    bool sequencerAnimationWasEnabled = true;
     radiancefx::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, radiancefx::sequencer::targets.size()>
         sequencerTargetParameters {};
@@ -488,8 +501,8 @@ private:
     std::array<LinearSmoother, radiancefx::Exciter::count> exciteModeWeights;
     std::atomic<bool> exciteDisplayEnabled { false };
     radiancefx::excitedisplay::ExciteCapture exciteDisplayCapture;
-    radiancefx::Exciter exciter;
-    radiancefx::Bass bass;
+    radiancefx::harmonic::ExciteQuality exciter;
+    radiancefx::harmonic::BassQuality bass;
     radiancefx::BassManagement bassManager;
     LinearSmoother bassLevel, bassLocalMix, bassTuning, bassShape, bassCutCoefficient, bassCutMix;
     LinearSmoother bassResponseCoefficient, bassDynamics, bassHarmonic, bassSubBlend, bassBody;
@@ -499,21 +512,21 @@ private:
     std::atomic<bool> bassDisplayEnabled { false };
     radiancefx::excitedisplay::BassCapture bassDisplayCapture;
     std::array<LinearSmoother, radiancefx::Bass::count> bassModeWeights;
-    radiancefx::Air air;
+    radiancefx::harmonic::AirQuality air;
     LinearSmoother airLevel, airShape, airTone, airDynamics, airResponseCoefficient, airHarmonic, airGuard;
     float lastAirResponse = 0.0f;
     std::atomic<bool> airDisplayEnabled { false };
     radiancefx::excitedisplay::Capture airDisplayCapture;
     std::array<LinearSmoother, radiancefx::Air::coefficientCount> airCoefficients;
     std::array<LinearSmoother, radiancefx::Air::count> airModeWeights;
-    radiancefx::Warmth warmth;
+    radiancefx::harmonic::WarmthQuality warmth;
     LinearSmoother warmthLevel, warmthTuning;
     LinearSmoother warmthDrive, warmthShape, warmthTone, warmthDynamics;
     LinearSmoother warmthComp, warmthBias, warmthBody;
     std::atomic<bool> warmthDisplayEnabled { false };
     radiancefx::excitedisplay::WarmthCapture warmthDisplayCapture;
     std::array<LinearSmoother, radiancefx::Warmth::count> warmthModeWeights;
-    radiancefx::Presence presence;
+    radiancefx::harmonic::PresenceQuality presence;
     LinearSmoother presenceLevel;
     LinearSmoother presenceShape, presenceTone, presenceDynamics;
     LinearSmoother presenceAttack, presenceMask, presenceGuard, presenceHarmonic;

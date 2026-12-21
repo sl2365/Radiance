@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "RadianceKickQuality.h"
 
 namespace radiancefx
 {
@@ -22,9 +23,10 @@ public:
     {
         return dB == 0.0f ? 0.0f : std::pow(10.0f, std::clamp(dB, -12.0f, 12.0f) * 0.05f) - 1.0f;
     }
-    void prepare(double sr) noexcept
+    void prepare(double sr, int qualityChoice = 0) noexcept
     {
         rate = std::max(1000.0, sr);
+        quality.prepare(rate, qualityChoice);
         lowCoefficient = pole(110.0f);
         airCoefficient = pole(3500.0f);
         midTuning = tune(420.0f, 0.85f);
@@ -34,12 +36,14 @@ public:
     }
     void reset() noexcept
     {
+        quality.reset();
         channels = {};
         depthEnvelope = 0.0f;
         lastFrequency = lastCut = -1.0f;
         updateCountdown = 0;
         depthRunning = cutRunning = false;
     }
+    void setQuality(int choice, bool active) noexcept { quality.setChoice(choice, active); }
     void process(float& l, float& r, bool stereo, const Settings& s) noexcept
     {
         const bool depthActive = s.depth > 0.0f;
@@ -83,8 +87,9 @@ public:
             for (auto& c : channels) c.cut = {};
         depthRunning = depthActive;
         cutRunning = cutActive;
-        l = shape(l, channels[0], s);
-        if (stereo) r = shape(r, channels[1], s);
+        quality.beginFrame(s.heat > 0.0f);
+        l = shape(l, channels[0], s, 0);
+        if (stereo) r = shape(r, channels[1], s, 1);
         else r = l;
     }
 private:
@@ -128,7 +133,7 @@ private:
         const float x2 = x * x;
         return x * (27.0f + x2) / (27.0f + 9.0f * x2);
     }
-    float shape(float x, Channel& c, const Settings& s) noexcept
+    float shape(float x, Channel& c, const Settings& s, int channel) noexcept
     {
         // DEPTH creates an audible upper harmonic of the tuned bass, rather
         // than duplicating Shape's SUB or THUMP. Filtering the rectified
@@ -156,7 +161,8 @@ private:
         if (s.heat > 0.0f)
         {
             const float drive = 1.0f + 2.5f * s.heat;
-            const float warm = softCurve(drive * x) * ((1.0f + 0.6f * s.heat) / drive);
+            const float warm = quality.shaped(x, channel, [&](float sample) noexcept
+            { return softCurve(drive * sample) * ((1.0f + 0.6f * s.heat) / drive); });
             x += s.heat * (warm - x); // intentional level-compensated saturation
         }
         if (cutRunning)
@@ -169,6 +175,7 @@ private:
         }
         return x;
     }
+    harmonic::KickQuality quality;
     double rate = 48000.0;
     float lowCoefficient = 0, airCoefficient = 0, depthAttack = 0, depthRelease = 0;
     float depthEnvelope = 0, lastFrequency = -1, lastCut = -1;

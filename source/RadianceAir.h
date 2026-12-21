@@ -57,6 +57,16 @@ public:
     float generated(float input, int channel, const Coefficients& c,
                     const Settings& controls, const Weights& w) noexcept
     {
+        return generatedWithHarmonic(input,channel,c,controls,w,
+            [](float, float quadratic) noexcept { return quadratic; });
+    }
+
+    // The quality path substitutes only the quadratic stage. All original
+    // source/output filtering, shelf, detectors and tone remain at host rate.
+    template<class Harmonic>
+    float generatedWithHarmonic(float input, int channel, const Coefficients& c,
+                    const Settings& controls, const Weights& w, Harmonic&& harmonic) noexcept
+    {
         auto& s = states[static_cast<std::size_t>(std::clamp(channel, 0, 1))];
         constexpr float defaultDamping = 1.41421356237f;
         const float damping = defaultDamping - controls.shape
@@ -87,10 +97,11 @@ public:
         {
             const auto source = s.sourceHighFilter.process(input, c[sourceHigh]).high;
             const auto low1 = s.sourceLow1.process(source, c[sourceLow]).low;
-            const auto limited = std::clamp(s.sourceLow2.process(low1, c[sourceLow]).low, -4.0f, 4.0f);
+            const auto sourceBand = s.sourceLow2.process(low1, c[sourceLow]).low;
+            const auto limited = std::clamp(sourceBand, -4.0f, 4.0f);
             s.sourcePeak = std::max(std::abs(limited), s.sourcePeak * (1.0f - peakRelease));
             const float quadratic = limited * (limited / std::max(s.sourcePeak, 0.00001f));
-            const float generated = s.generatedFilter.process(quadratic, c[generatedHigh]).high;
+            const float generated = s.generatedFilter.process(harmonic(sourceBand, quadratic), c[generatedHigh]).high;
             // 50% HARM reproduces original 0.36* shelf + 8* harmonic.
             harmonicDelta = (0.72f * (1.0f - controls.harmonic)) * shelfDelta
                           + (16.0f * controls.harmonic) * generated;

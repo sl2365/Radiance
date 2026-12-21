@@ -57,6 +57,15 @@ public:
     float generated(float input, int channel, const Coefficients& c,
                     const Settings& controls, const Weights& w) noexcept
     {
+        return generatedWithHarmonic(input, channel, c, controls, w,
+            [](float, float native) noexcept { return native; });
+    }
+
+    template<class Harmonic>
+    float generatedWithHarmonic(float input, int channel, const Coefficients& c,
+                                const Settings& controls, const Weights& w,
+                                Harmonic&& shapeHarmonic) noexcept
+    {
         auto& s = states[static_cast<std::size_t>(std::clamp(channel, 0, 1))];
         const float damping = 0.75f - controls.shape * (controls.shape >= 0.0f ? 0.45f : 0.85f);
         const float band = s.presence.process(input, c[presenceBand], damping).band;
@@ -127,7 +136,7 @@ public:
             const float limited = std::clamp(low2, -4.0f, 4.0f);
             s.edgePeak = std::max(std::abs(limited), s.edgePeak * peakDecay);
             const float harmonic = limited * (limited / std::max(s.edgePeak, 0.00001f));
-            const float generated = s.edgeOutput.process(harmonic, c[presenceBand], damping).band;
+            const float generated = s.edgeOutput.process(shapeHarmonic(low2, harmonic), c[presenceBand], damping).band;
             // Even at 0% HARM there is a useful, direct presence lift.
             delta += w[edge] * (band * (4.0f - 3.0f * controls.harmonic)
                 + 16.0f * controls.harmonic * generated);

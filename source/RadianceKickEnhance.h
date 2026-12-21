@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "RadianceKickQuality.h"
 
 namespace radiancefx
 {
@@ -15,9 +16,10 @@ public:
         float pressure = 0.0f, comp = 0.0f, punch = 0.0f, clip = 0.0f, width = 0.0f;
     };
 
-    void prepare(double sampleRate) noexcept
+    void prepare(double sampleRate, int qualityChoice = 0) noexcept
     {
         rate = std::max(1000.0, sampleRate);
+        quality.prepare(rate, qualityChoice);
         lowPole = pole(130.0f);
         highPole = pole(2200.0f);
         sidePole = pole(160.0f);
@@ -32,6 +34,7 @@ public:
 
     void reset() noexcept
     {
+        quality.reset();
         low = {}; upper = {};
         bandEnv = {};
         overall = fast = slow = sideLow = 0.0f;
@@ -45,6 +48,7 @@ public:
         return dry + amount * (wet - dry);
     }
 
+    void setQuality(int choice, bool active) noexcept { quality.setChoice(choice, active); }
     void process(float& l, float& r, bool stereo, const Settings& s) noexcept
     {
         // Track filters/envelopes while Enhance is active, even for controls
@@ -96,15 +100,24 @@ public:
             }
         }
         // Clip after all dynamics and width. No nonlinear processing at zero.
+        quality.beginFrame(s.clip > 0.0f);
         if (s.clip > 0.0f)
         {
-            l = clipped(l, s.clip);
-            r = stereo ? clipped(r, s.clip) : l;
+            const auto processClip = [&](float x, int channel)
+            {
+                if (quality.native()) return clipped(x, s.clip);
+                const float wet = quality.shaped(x, channel, [&](float sample) noexcept
+                    { return clipCurve(sample, s.clip); });
+                return mix(x, wet, std::min(1.0f, 10.0f * s.clip));
+            };
+            l = processClip(l, 0);
+            r = stereo ? processClip(r, 1) : l;
         }
         if (!stereo) r = l;
     }
 
 private:
+    harmonic::KickQuality quality;
     double rate = 48000.0;
     float lowPole = 0.0f, highPole = 0.0f, sidePole = 0.0f;
     float bandAttack = 0.0f, bandRelease = 0.0f, compAttack = 0.0f, compRelease = 0.0f;
@@ -144,7 +157,7 @@ private:
         const float target = (1.0f + makeup) / std::sqrt(1.0f + ratio * over);
         return 1.0f + amount * (target - 1.0f);
     }
-    static float clipped(float x, float amount) noexcept
+    static float clipCurve(float x, float amount) noexcept
     {
         const float ceiling = 1.0f - 0.80f * amount;
         const float knee = 0.15f * ceiling;
@@ -156,9 +169,15 @@ private:
             const float t = (a - (ceiling - knee)) / (2.0f * knee);
             wet = ceiling - knee * (1.0f - t) * (1.0f - t);
         }
+        return std::copysign(wet, x);
+    }
+    static float clipped(float x, float amount) noexcept
+    {
+        const float wet = clipCurve(x, amount);
+        if (wet == x) return x;
         // Fade into clipping near OFF even if prior Shape/Tone has
         // already driven the signal above full scale.
-        return mix(x, std::copysign(wet, x), std::min(1.0f, 10.0f * amount));
+        return mix(x, wet, std::min(1.0f, 10.0f * amount));
     }
 };
 }

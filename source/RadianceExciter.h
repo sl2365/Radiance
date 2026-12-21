@@ -18,6 +18,7 @@ public:
         float drive = 0.5f, order = 0.0f, tone = 0.0f, dynamics = 0.0f;
         float bandG = 0.0f, bandK = 1.0f;
         float second = 0.5f, third = 0.0f, fourth = 0.0f;
+        float guardBandG = -1.0f; // Optional base-rate Nyquist reference for oversampled paths.
     };
     static int modeFromChoice(int choice) noexcept
     {
@@ -206,7 +207,7 @@ private:
         // Taper orders whose nominal centres approach Nyquist. This is
         // precautionary, not oversampling or complete alias rejection;
         // broad/multi-tone bands can still create out-of-band products.
-        const auto guard = [g = c.bandG](float start, float end)
+        const auto guard = [g = c.guardBandG >= 0.0f ? c.guardBandG : c.bandG](float start, float end)
         { return std::clamp((end - g) / (end - start), 0.0f, 1.0f); };
         return 0.85f * dyn * (c.second * guard(0.7265425f, 0.9390625f) * (h2 - s.dc2)
                            + c.third * guard(0.4452287f, 0.5497547f) * h3
